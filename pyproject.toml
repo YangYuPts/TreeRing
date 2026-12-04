@@ -1,0 +1,40 @@
+[project]
+name = "treering"
+version = "0.1.0"
+description = "自托管、AI 驱动的人生经历记录系统"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "AGPL-3.0-or-later" }
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "sqlite-vec>=0.1.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "httpx>=0.27",
+    "ruff>=0.8",
+]
+
+[tool.uv]
+# 不用打包成 wheel：项目以仓库根目录为运行上下文（uvicorn app.main:app）
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+# 沙箱/CI 下系统临时目录可能不可写，统一放到仓库内；
+# 禁用 pytest 自带 tmpdir（其 mkdir 0o700 在 Windows 沙箱下会生成不可写目录）
+addopts = "-p no:cacheprovider -p no:tmpdir"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".tmp", ".venv", ".uv-cache"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

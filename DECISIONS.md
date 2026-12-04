@@ -58,6 +58,9 @@
 | D029 | 2026-12-03 | 开发期**先不装 Docker**，用 `uv run uvicorn` 原生跑；容器化在需要部署时补 | 本机无 Docker/WSL2，且 Docker Desktop 需管理员权限与重启；原生跑对阶段零零阻碍。注意：Windows 原生跑 sqlite-vec 需确认扩展 .dll 可加载 | 本次讨论 |
 | D030 | 2026-12-04 | **开发机不安装 Docker**；部署目标是"已经装好 Docker 的服务器"。仓库仍按 §10.1 交付 `Dockerfile` + `docker-compose.yml`，作为发布物在首次部署时编写并验证 | Docker 对开发期无收益（单进程 + 单 SQLite 文件，`uv run uvicorn` 更快、热重载与调试更直接）；它的真正价值在跨机器部署一致性，而目标机已具备。仓库仍提供容器化文件，满足 AGPL 项目 self-host 的交付预期 | 本次讨论（替代 D029 中"待定"部分） |
 | D031 | 2026-12-04 | 仓库形态约定：默认分支 `main`；提交身份 `YangYuPts <YangYuPts@users.noreply.github.com>`；仓库内换行统一 **LF**（`.gitattributes` 用 `* text=auto eol=lf`，仅 Windows 脚本例外）；本机 `core.autocrlf=false` | 用 GitHub noreply 邮箱避免真实邮箱写进 commit 历史；部署目标是 Linux，仓库内 LF 可避免容器里出现 CRLF 噪音 | 本次讨论 |
+| D032 | 2026-12-04 | 阶段零网页壳用 **FastAPI 直接托管静态 HTML + 原生 JS**，零构建、零 node 依赖；正式前端框架留到阶段二再定 | 阶段零目的是验证"提交→时间线→修正"数据链路，引入 Vite/React 只会增加构建链路与 `node_modules` 负担；纯静态页面最快暴露后端契约问题 | 本次讨论 |
+| D033 | 2026-12-04 | 数据库迁移用 **手写 SQL + `schema_version` 版本表**（`models/migrations/NNN_*.sql` 按序执行），不用 Alembic | 单机单库、表结构由文档确定，手写迁移轻量可控、无额外依赖；Alembic 的 autogenerate 对 SQLite 约束支持有限 | 本次讨论 |
+| D034 | 2026-12-04 | 阶段零**暂不交付** `Dockerfile` / `docker-compose.yml`，首次部署前再写；与 D030 一致 | 开发机无 Docker，提前写的文件没人验证；部署目标机已有 Docker，届时一次写好并实测即可 | 本次讨论 |
 
 ---
 
@@ -104,10 +107,22 @@
 
 ---
 
+## 六、Windows 开发环境坑（2026-12-04 实测）
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `uv` 初始化缓存报 `拒绝访问 (os error 5)` | `UV_CACHE_DIR` 传了 MSYS 风格 `/c/...`，uv 是 Windows 程序，会解析成 `C:\c\...`（无权限） | 用 Windows 路径：`UV_CACHE_DIR=C:/Users/YangYu/Desktop/TreeRing/.uv-cache` |
+| `uv` 下载依赖报 TLS 证书错误 | 本机 TLS 经 Watt Toolkit 中间人，Mozilla CA 包不认它的根证书 | 设 `UV_SYSTEM_CERTS=1`（`UV_NATIVE_TLS` 已弃用）；git 侧用 `http.sslBackend=schannel` 走 Windows 证书库 |
+| `sqlite3.OperationalError: not authorized` | Python `sqlite3` 默认禁止加载扩展，`sqlite_vec.load()` 不会自动开启 | 先 `conn.enable_load_extension(True)`，加载完再关掉（见 `models/vector.py`） |
+| pytest 在临时目录报 `PermissionError` | pytest 的 tmpdir 用 `mkdir(mode=0o700)`，本机沙箱会把 0700 落成不可访问的 ACL；系统 Temp（`C:\Users\YangYu\AppData\Local\Temp\dsh-*`）也被拒绝创建子目录 | 禁用 pytest 内置 tmpdir（`-p no:tmpdir`），测试用自建 `.tmp/runs` fixture（`mkdir(mode=0o777)`）；`.tmp/` 已 gitignore |
+| 写 `pyproject.toml` 偶发 `ReplaceFileW EIO (Win32 1175)` | 原子替换失败 | 直接重试即可 |
+
+---
+
 ## 附：本文件维护清单
 
 - [ ] 每次架构变更 → 追加一行，并回改 `PROJECT.md` 对应章节
 - [ ] 决策被推翻 → 旧行加删除线 + 指向新编号，不删除历史
 - [ ] 新对话开场 → Harness 先读 `PROJECT.md` + 本文件（PROJECT.md §12.4 要求）
 
-*最后更新：2026-12-03*
+*最后更新：2026-12-04*

@@ -35,6 +35,7 @@ build/
 
 # ── uv（缓存放项目内以适配沙箱；uv.lock 应当提交）───────────
 .uv-cache/
+.tmp/
 
 # ── 前端（阶段二）─────────────────────────────────────────
 node_modules/
@@ -42,7 +43,11 @@ node_modules/
 *.tsbuildinfo
 
 # ── 本地模型权重（体积大，绝不入库）───────────────────────
-models/
+# 注意：models/ 是后端代码包（见 PROJECT.md 目录结构），只忽略权重文件
+models/**/*.gguf
+models/**/*.safetensors
+models/**/*.onnx
+models/**/*.bin
 *.gguf
 *.safetensors
 *.onnx
@@ -52,6 +57,7 @@ models/
 tmp/
 *.log
 logs/
+pytest-cache-files-*/
 
 # ── 编辑器 / 操作系统 ─────────────────────────────────────
 .idea/
