@@ -1,0 +1,63 @@
+# ── 密钥与本地配置（文档 §9.3：不得入库）────────────────────
+.env
+.env.*
+!.env.example
+secrets.env
+secrets*.env
+*.pem
+*.key
+
+# ── 数据（SQLite 与备份，文档 §3.3 / §10.3）─────────────────
+data/
+backups/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# ── Python ────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# ── uv（缓存放项目内以适配沙箱；uv.lock 应当提交）───────────
+.uv-cache/
+
+# ── 前端（阶段二）─────────────────────────────────────────
+node_modules/
+.vite/
+*.tsbuildinfo
+
+# ── 本地模型权重（体积大，绝不入库）───────────────────────
+models/
+*.gguf
+*.safetensors
+*.onnx
+
+# ── 临时文件与日志 ────────────────────────────────────────
+.tmp/
+tmp/
+*.log
+logs/
+
+# ── 编辑器 / 操作系统 ─────────────────────────────────────
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
