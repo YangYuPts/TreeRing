@@ -1,0 +1,109 @@
+"""时间线接口：cursor 分页（P2：时间线是数据层原生结构）。"""
+
+from __future__ import annotations
+
+import base64
+import json
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.auth import require_token
+from app.errors import api_error
+from app.timeutil import to_utc_iso
+
+router = APIRouter(
+    prefix="/api/v1/timeline",
+    tags=["timeline"],
+    dependencies=[Depends(require_token)],
+)
+
+_ITEM_SQL = (
+    "SELECT e.id AS event_id, e.title, e.start_time, e.time_precision,"
+    " e.description, e.status,"
+    " (SELECT group_concat(et.name, ',') FROM event_entities ee"
+    "   JOIN entities et ON et.id = ee.entity_id"
+    "   WHERE ee.event_id = e.id) AS entity_names"
+    " FROM events e"
+    " WHERE e.status != 'deleted' AND e.start_time IS NOT NULL"
+)
+
+
+def _encode_cursor(start_time: str, event_id: str) -> str:
+    raw = json.dumps({"t": start_time, "id": event_id}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def _decode_cursor(cursor: str) -> tuple[str, str]:
+    try:
+        raw = base64.urlsafe_b64decode(cursor.encode("ascii"))
+        data = json.loads(raw)
+        return str(data["t"]), str(data["id"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise api_error(400, "invalid_cursor", "cursor 无效") from exc
+
+
+def _item(row) -> dict:
+    names = row["entity_names"]
+    description = row["description"] or ""
+    return {
+        "event_id": row["event_id"],
+        "title": row["title"],
+        "start_time": row["start_time"],
+        "time_precision": row["time_precision"],
+        "summary": description[:80],
+        "entity_names": names.split(",") if names else [],
+    }
+
+
+@router.get("")
+def timeline(
+    request: Request,
+    order: Annotated[Literal["desc", "asc"], Query()] = "desc",
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> dict:
+    db = request.app.state.db
+    sql = _ITEM_SQL
+    params: list = []
+    if cursor:
+        start_time, event_id = _decode_cursor(cursor)
+        operator = "<" if order == "desc" else ">"
+        sql += f" AND (e.start_time, e.id) {operator} (?, ?)"
+        params.extend([start_time, event_id])
+    direction = "DESC" if order == "desc" else "ASC"
+    sql += f" ORDER BY e.start_time {direction}, e.id {direction} LIMIT ?"
+    params.append(limit + 1)
+
+    rows = db.conn.execute(sql, params).fetchall()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor = (
+        _encode_cursor(rows[-1]["start_time"], rows[-1]["event_id"])
+        if has_more and rows
+        else None
+    )
+    return {"items": [_item(row) for row in rows], "next_cursor": next_cursor}
+
+
+@router.get("/range")
+def timeline_range(
+    request: Request,
+    start: Annotated[str, Query(alias="from")],
+    end: Annotated[str, Query(alias="to")],
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> dict:
+    db = request.app.state.db
+    try:
+        start_iso, end_iso = to_utc_iso(start), to_utc_iso(end)
+    except ValueError as exc:
+        raise api_error(400, "invalid_time", "时间必须是带时区的 ISO 8601") from exc
+    if start_iso > end_iso:
+        raise api_error(400, "invalid_range", "from 不能晚于 to")
+
+    rows = db.conn.execute(
+        _ITEM_SQL + " AND e.start_time >= ? AND e.start_time <= ?"
+        " ORDER BY e.start_time ASC, e.id ASC LIMIT ?",
+        (start_iso, end_iso, limit),
+    ).fetchall()
+    return {"items": [_item(row) for row in rows]}

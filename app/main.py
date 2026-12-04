@@ -8,11 +8,13 @@ from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 
+from ai.provider import get_provider
 from models.db import Database
+from pipeline.worker import PipelineWorker
 
 from . import __version__, errors
 from .config import Settings
-from .routers import health
+from .routers import entries, events, health, meta, tasks, timeline
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -27,16 +29,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        app.state.db = Database(settings.db_path, embed_dim=settings.embed_dim)
+        db = Database(settings.db_path, embed_dim=settings.embed_dim)
+        provider = get_provider(settings)
+        worker = PipelineWorker(db, provider)
+        await worker.start()
+        app.state.db = db
+        app.state.provider = provider
+        app.state.worker = worker
         try:
             yield
         finally:
-            app.state.db.close()
+            await worker.stop()
+            db.close()
 
     app = FastAPI(title="TreeRing", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     errors.install(app)
-    app.include_router(health.router)
+    for router in (health.router, meta.router, entries.router, events.router,
+                   timeline.router, tasks.router):
+        app.include_router(router)
     return app
 
 

@@ -61,6 +61,7 @@
 | D032 | 2026-12-04 | 阶段零网页壳用 **FastAPI 直接托管静态 HTML + 原生 JS**，零构建、零 node 依赖；正式前端框架留到阶段二再定 | 阶段零目的是验证"提交→时间线→修正"数据链路，引入 Vite/React 只会增加构建链路与 `node_modules` 负担；纯静态页面最快暴露后端契约问题 | 本次讨论 |
 | D033 | 2026-12-04 | 数据库迁移用 **手写 SQL + `schema_version` 版本表**（`models/migrations/NNN_*.sql` 按序执行），不用 Alembic | 单机单库、表结构由文档确定，手写迁移轻量可控、无额外依赖；Alembic 的 autogenerate 对 SQLite 约束支持有限 | 本次讨论 |
 | D034 | 2026-12-04 | 阶段零**暂不交付** `Dockerfile` / `docker-compose.yml`，首次部署前再写；与 D030 一致 | 开发机无 Docker，提前写的文件没人验证；部署目标机已有 Docker，届时一次写好并实测即可 | 本次讨论 |
+| D035 | 2026-12-04 | 在 PROJECT.md §5.2 之外**补两个端点**：`GET /health`（与 `/healthz` 同义，文档写 `/health`）、`GET /api/v1/tasks/{task_id}`（202 返回的 task_id 需要可查询，文档只写了"返回 202 + 任务 ID"未给查询端点） | 文档要求 202 + task_id 但不查任务状态则前端无法知道何时抽取完成；探针惯例用 `/health`，容器里 `/healthz` 也保留 | 本次实现 |
 
 ---
 

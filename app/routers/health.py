@@ -9,6 +9,7 @@ from .. import __version__
 router = APIRouter(tags=["health"])
 
 
+@router.get("/health")
 @router.get("/healthz")
 def healthz(request: Request) -> dict[str, str]:
     db = request.app.state.db
