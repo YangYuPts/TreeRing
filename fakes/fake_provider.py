@@ -83,7 +83,28 @@ class FakeProvider:
             return json.dumps(
                 self._merge_answer(text), ensure_ascii=False
             )
+        if step == "story":
+            return json.dumps(self._story(text), ensure_ascii=False)
         return json.dumps({"events": self._events(text)}, ensure_ascii=False)
+
+    def _story(self, text: str) -> dict:
+        """规则版叙事：把时间线逐条改成流水句。"""
+        chapter = ""
+        lines: list[str] = []
+        for line in text.splitlines():
+            if line.startswith("章节："):
+                chapter = line[3:].strip()
+            elif line.startswith("- "):
+                lines.append(line[2:].strip())
+        if not lines:
+            return {"title": chapter or "故事", "narrative": "这一章还没有事件。"}
+        sentences = []
+        for entry in lines[:8]:
+            when, _, rest = entry.partition("｜")
+            rest = rest.replace("：", "，", 1)
+            sentences.append(f"{when[:10]}，{rest}" if when else rest)
+        narrative = "。".join(s.strip("。") for s in sentences) + "。"
+        return {"title": chapter or "故事", "narrative": narrative}
 
     @staticmethod
     def _user_text(messages: list[dict]) -> str:

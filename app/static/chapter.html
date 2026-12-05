@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>章节故事 · TreeRing</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="ring" aria-hidden="true"></span>
+      <h1 id="chapter-name">章节</h1>
+      <span class="tagline" id="chapter-kind"></span>
+    </div>
+    <div class="auth">
+      <a class="back-link" href="/">← 返回时间线</a>
+    </div>
+  </header>
+
+  <main class="story-main">
+    <p id="need-token" class="notice" hidden>
+      还没有保存 AUTH_TOKEN。请先回时间线页填入 token。
+    </p>
+    <p id="story-error" class="notice error" hidden></p>
+    <p id="story-state" class="hint">正在生成这一章的故事…</p>
+
+    <section class="card story-card" id="story-card" hidden>
+      <h2 id="story-title"></h2>
+      <div id="story-narrative" class="narrative"></div>
+      <div class="actions">
+        <button id="story-refresh" class="ghost" type="button">重新生成</button>
+      </div>
+    </section>
+
+    <section class="card" id="events-card" hidden>
+      <h2>这一章的事件</h2>
+      <ol id="story-events" class="story-events"></ol>
+    </section>
+  </main>
+
+  <script src="/static/chapter.js"></script>
+</body>
+</html>

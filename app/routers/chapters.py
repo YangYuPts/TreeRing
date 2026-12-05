@@ -1,4 +1,4 @@
-"""章节浏览：/api/v1/chapters（时期 + 主题）。"""
+"""章节浏览：/api/v1/chapters（时期 + 主题）与章节故事。"""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.auth import require_token
 from app.errors import api_error
+from app.story import get_story
 
 router = APIRouter(
     prefix="/api/v1/chapters",
@@ -44,6 +45,19 @@ def list_chapters(
             for row in rows
         ]
     }
+
+
+@router.get("/{chapter_id}/story")
+async def chapter_story(
+    chapter_id: str, request: Request, refresh: bool = Query(default=False)
+) -> dict:
+    """章节故事（叙事缓存）。refresh=true 时无视缓存重写。"""
+    return await get_story(
+        request.app.state.db,
+        request.app.state.bundle,
+        chapter_id,
+        refresh=refresh,
+    )
 
 
 @router.get("/{chapter_id}")

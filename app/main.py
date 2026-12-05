@@ -119,6 +119,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def trash_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "trash.html")
 
+    @app.get("/chapter", include_in_schema=False)
+    def chapter_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "chapter.html")
+
     return app
 
 

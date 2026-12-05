@@ -212,6 +212,21 @@ button.ghost:hover { color: var(--ink); }
 }
 .chapter.theme { border-color: #7c9a92; color: #4f6f66; }
 .chapters { margin-top: 4px; }
+a.chapter { text-decoration: none; cursor: pointer; }
+a.chapter:hover { border-color: var(--accent); color: var(--ink); }
+
+/* 章节故事 */
+.story-main { max-width: 820px; margin: 0 auto; padding: 24px 16px 64px; }
+.story-main .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px 24px; margin-bottom: 20px; }
+.story-main .card h2 { margin: 0 0 12px; font-size: 18px; }
+.narrative p { margin: 0 0 14px; line-height: 1.9; font-size: 15.5px; }
+.narrative p:last-child { margin-bottom: 0; }
+.story-events { padding-left: 0; list-style: none; display: grid; gap: 12px; }
+.story-events li { display: flex; gap: 12px; }
+.story-events .when { color: var(--muted); font-size: 13px; white-space: nowrap; min-width: 96px; }
+.story-events strong { font-size: 15px; }
+.story-events p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+
 
 .danger { color: var(--danger); border-color: var(--danger); }
 

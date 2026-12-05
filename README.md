@@ -160,6 +160,17 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" 
 >
 > 删除：在时间线里点开一条经历，点「删除这条经历」即可（`DELETE /api/v1/events/{id}`，软删除进回收站）。
 
+## 章节故事
+
+时间线上的章节标签可以点开（`/chapter?id=...`），AI 会把这一章里的事件写成一段叙事：
+
+```bash
+curl -H "Authorization: Bearer $AUTH_TOKEN" \
+  http://127.0.0.1:8000/api/v1/chapters/<chapter_id>/story
+```
+
+故事按「章节 + 每个事件的 `id@updated_at`」做指纹缓存：事件改过或增删后自动重写，想立刻重写加 `?refresh=true`。模型不可用时会退化成按时间把标题连起来，不影响浏览。
+
 ## 回收站
 
 删除的内容先进入回收站，不会立刻消失：

@@ -90,9 +90,11 @@ function render(items) {
       const chaps = document.createElement("div");
       chaps.className = "chips chapters";
       for (const chapter of item.chapters) {
-        const tag = document.createElement("span");
+        const tag = document.createElement("a");
         tag.className = "chapter " + chapter.kind;
+        tag.href = "/chapter?id=" + encodeURIComponent(chapter.id);
         tag.textContent = chapter.name;
+        tag.addEventListener("click", (event) => event.stopPropagation());
         chaps.appendChild(tag);
       }
       main.appendChild(chaps);

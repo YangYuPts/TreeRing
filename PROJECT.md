@@ -465,14 +465,23 @@ topics  ──< topic_probes >── entries
       "summary": "每日下班探视",
       "entity_names": ["母亲"],
       "chapters": [
-        { "kind": "period", "name": "2025 年冬" },
-        { "kind": "theme", "name": "家庭" }
+        { "id": "uuid", "kind": "period", "name": "2025 年冬" },
+        { "id": "uuid", "kind": "theme", "name": "家庭" }
       ]
     }
   ],
   "next_cursor": "cursor_xxx"
 }
 ```
+
+#### 章节（chapters）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/chapters` | 章节列表（`?kind=period\|theme`），含事件数 |
+| GET | `/chapters/{id}` | 章节详情与事件列表 |
+| GET | `/chapters/{id}/story` | 章节故事；`?refresh=true` 无视缓存重写 |
+
+故事由章节里的事件合成，存 `story_views` 作缓存：事件改过或增删后指纹变化，下次访问自动重写；模型不可用时退化为「按时间把标题连起来」。
 
 #### 对话交互（chat）——记录后追问
 | 方法 | 路径 | 说明 |
@@ -928,7 +937,7 @@ services:
 - [x] 管道步骤 5（向量化）+ `scripts/reembed_all.py`
 - [x] `POST /search/semantic`（结果带上下文回放；上下文回放字段待补）
 - [ ] AstrBot 插件 MVP：随手记录 + 关键词/语义查询
-- [x] 冒烟测试 + 基础 pytest（49 条）；录制样本回归待做
+- [x] 冒烟测试 + 基础 pytest（62 条）；录制样本回归待做
 - [x] 回收站（软删除 + 自定义保留期 + 过期自动清理）
 
 **验收标准**：通过 AstrBot 在聊天窗口发一句话，时间线出现事件；能通过聊天查询“我上次提到 X 是什么时候”并得到带上下文的结果。
@@ -937,7 +946,7 @@ services:
 
 - [x] 记录后追问引擎（缺口判定 + AI 决策 + 停止判据）
 - [x] 章节（时期 / 主题）+ 事件归属
-- [ ] 叙事打磨（`story_views`）
+- [x] 叙事打磨（`story_views`）：章节故事生成、指纹缓存、网页章节页
 - [ ] 跨故事关联的确认 / 拒绝 UI
 
 - [ ] 管道步骤 4、6（关系建立、话题状态更新）
