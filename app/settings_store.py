@@ -1,7 +1,14 @@
 """设置存取：DB 覆盖 env，密钥只写 .env 不入库。
 
+数据模型：
+- `providers`：用户自定义的模型服务列表（对话 / 嵌入），每条带类型、地址、模型与参数；
+- `roles`：把 provider 绑定到角色（主对话、备用对话、嵌入）；
+- 其余 `ui` / `trash` / `proactive` 是普通设置项。
+
+密钥不落库：每个 provider 的 Key 写在 `.env` 的 `TREERING_KEY_<ID>`，
+旧版本兼容 `AI_API_KEY`（所有没有独立 Key 的 provider 共用它）。
+
 优先级：app_settings 表 > 环境变量/`.env` > 代码默认值。
-本模块不校验 provider 是否可用（那是接口层的事），只负责合并与落盘。
 """
 
 from __future__ import annotations
@@ -9,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +28,14 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-PROVIDERS = {"fake", "deepseek", "ollama", "openai_compat"}
+PROVIDER_TYPES = {"fake", "deepseek", "ollama", "openai_compat"}
+TYPE_LABELS = {
+    "fake": "假模型（开发）",
+    "deepseek": "DeepSeek",
+    "ollama": "Ollama",
+    "openai_compat": "OpenAI 兼容",
+}
+KINDS = {"chat", "embedding"}
 TRIGGERS = {"on_open", "daily", "weekly", "off"}
 
 DEFAULT_BASE_URL = {
@@ -30,30 +45,196 @@ DEFAULT_BASE_URL = {
     "fake": "",
 }
 
+PARAM_KEYS = ("temperature", "max_tokens", "top_p", "timeout", "extra_body")
 ENV_KEY = "AI_API_KEY"
+KEY_PREFIX = "TREERING_KEY_"
+
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+MAX_PROVIDERS = 30
+MAX_FALLBACKS = 5
+
+
+def provider_key_env(provider_id: str) -> str:
+    """provider id → 环境变量名，如 `my-deepseek` → `TREERING_KEY_MY_DEEPSEEK`。"""
+    return KEY_PREFIX + re.sub(r"[^A-Za-z0-9]", "_", provider_id).upper()
+
+
+def _default_provider(settings: Settings, fake: bool) -> tuple[list[dict], dict]:
+    if fake:
+        providers = [
+            {
+                "id": "fake-chat",
+                "kind": "chat",
+                "type": "fake",
+                "name": "假模型（开发）",
+                "base_url": "",
+                "model": "fake",
+                "enabled": True,
+                "params": {},
+                "note": "FAKE_AI=1 时的确定性假模型",
+            },
+            {
+                "id": "fake-embedding",
+                "kind": "embedding",
+                "type": "fake",
+                "name": "假模型（开发）",
+                "base_url": "",
+                "model": "fake",
+                "dim": settings.embed_dim,
+                "enabled": True,
+                "params": {},
+                "note": "FAKE_AI=1 时的确定性伪向量",
+            },
+        ]
+        roles = {
+            "chat_primary": "fake-chat",
+            "chat_fallbacks": [],
+            "embedding": "fake-embedding",
+        }
+        return providers, roles
+
+    provider = settings.ai_provider if settings.ai_provider in PROVIDER_TYPES else "deepseek"
+    chat = {
+        "id": "default-chat",
+        "kind": "chat",
+        "type": provider,
+        "name": TYPE_LABELS.get(provider, provider),
+        "base_url": settings.ai_base_url or DEFAULT_BASE_URL.get(provider, ""),
+        "model": settings.ai_model,
+        "enabled": True,
+        "params": {},
+        "note": "",
+    }
+    embedding = {
+        "id": "default-embedding",
+        "kind": "embedding",
+        "type": "ollama",
+        "name": "Ollama",
+        "base_url": settings.embed_base_url or DEFAULT_BASE_URL["ollama"],
+        "model": settings.embed_model,
+        "dim": settings.embed_dim,
+        "enabled": True,
+        "params": {},
+        "note": "",
+    }
+    roles = {
+        "chat_primary": "default-chat",
+        "chat_fallbacks": [],
+        "embedding": "default-embedding",
+    }
+    return [chat, embedding], roles
 
 
 def _defaults(settings: Settings) -> dict[str, Any]:
     fake = bool(settings.fake_ai or settings.ai_provider == "fake")
+    providers, roles = _default_provider(settings, fake)
     return {
-        "primary": {
-            "provider": "fake" if fake else settings.ai_provider,
-            "model": "" if fake else settings.ai_model,
-            "base_url": ""
-            if fake
-            else (settings.ai_base_url or DEFAULT_BASE_URL.get(settings.ai_provider, "")),
-        },
-        "fallback": None,
-        "embedding": {
-            "provider": "fake" if fake else "ollama",
-            "model": "" if fake else settings.embed_model,
-            "base_url": settings.embed_base_url or DEFAULT_BASE_URL["ollama"],
-            "dim": settings.embed_dim,
-        },
+        "providers": providers,
+        "roles": roles,
         "proactive": {"trigger": "on_open", "limit": 1},
         "trash": {"retention_days": 30},
         "ui": {"confirm_delete": True},
     }
+
+
+def normalize_provider(provider: dict) -> dict:
+    """补齐默认值并做基础清洗；不合法时抛 ValueError。"""
+    out = dict(provider or {})
+    pid = str(out.get("id") or "").strip()
+    if not ID_RE.match(pid):
+        raise ValueError(f"提供商 id 不合法：{pid!r}（小写字母/数字/-/_，最长 32）")
+    kind = str(out.get("kind") or "chat")
+    if kind not in KINDS:
+        raise ValueError(f"提供商 {pid}: kind 必须是 chat 或 embedding")
+    ptype = str(out.get("type") or "")
+    if ptype not in PROVIDER_TYPES:
+        raise ValueError(f"提供商 {pid}: 未知类型 {ptype!r}")
+    model = str(out.get("model") or "").strip()
+    if ptype != "fake" and not model:
+        raise ValueError(f"提供商 {pid}: 请填写模型名称")
+    base_url = str(out.get("base_url") or "").strip()
+    if base_url and not base_url.startswith(("http://", "https://")):
+        raise ValueError(f"提供商 {pid}: base_url 需要以 http(s) 开头")
+    if not base_url:
+        base_url = DEFAULT_BASE_URL.get(ptype, "")
+
+    params_in = out.get("params") or {}
+    params: dict[str, Any] = {}
+    for key in PARAM_KEYS:
+        value = params_in.get(key)
+        if value is None or value == "":
+            continue
+        if key == "extra_body":
+            if isinstance(value, str):
+                try:
+                    value = json.loads(value)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"提供商 {pid}: extra_body 不是合法 JSON") from exc
+            if not isinstance(value, dict):
+                raise ValueError(f"提供商 {pid}: extra_body 必须是 JSON 对象")
+            params["extra_body"] = value
+        elif key == "max_tokens":
+            params["max_tokens"] = max(1, min(int(value), 200_000))
+        elif key == "timeout":
+            params["timeout"] = max(1.0, min(float(value), 1800.0))
+        else:  # temperature / top_p
+            params[key] = max(0.0, min(float(value), 2.0))
+
+    result = {
+        "id": pid,
+        "kind": kind,
+        "type": ptype,
+        "name": str(out.get("name") or "").strip() or TYPE_LABELS.get(ptype, ptype),
+        "base_url": base_url,
+        "model": model,
+        "enabled": bool(out.get("enabled", True)),
+        "params": params,
+        "note": str(out.get("note") or "").strip()[:200],
+    }
+    if kind == "embedding":
+        dim = out.get("dim")
+        if dim is not None:
+            result["dim"] = max(8, min(int(dim), 16384))
+    return result
+
+
+def normalize_roles(providers: list[dict], roles: dict) -> dict:
+    """校验角色绑定：必须是存在且启用的、类型匹配的 provider。"""
+    by_id = {p["id"]: p for p in providers}
+    primary = roles.get("chat_primary")
+    if primary and (primary not in by_id or by_id[primary]["kind"] != "chat"):
+        raise ValueError(f"主对话模型不存在或不是对话类型：{primary!r}")
+    fallbacks = [pid for pid in roles.get("chat_fallbacks") or [] if pid]
+    for pid in fallbacks:
+        if pid not in by_id or by_id[pid]["kind"] != "chat":
+            raise ValueError(f"备用对话模型不存在或不是对话类型：{pid!r}")
+    if primary in fallbacks:
+        fallbacks = [pid for pid in fallbacks if pid != primary]
+    embedding = roles.get("embedding")
+    if embedding and (embedding not in by_id or by_id[embedding]["kind"] != "embedding"):
+        raise ValueError(f"嵌入模型不存在或不是嵌入类型：{embedding!r}")
+    return {
+        "chat_primary": primary or None,
+        "chat_fallbacks": fallbacks[:MAX_FALLBACKS],
+        "embedding": embedding or None,
+    }
+
+
+def _provider_view(provider: dict | None) -> dict | None:
+    if not provider:
+        return None
+    view = {
+        "id": provider["id"],
+        "type": provider["type"],
+        "provider": provider["type"],
+        "model": provider["model"],
+        "base_url": provider["base_url"],
+        "params": provider.get("params") or {},
+    }
+    if provider.get("dim"):
+        view["dim"] = provider["dim"]
+    return view
 
 
 class ConfigStore:
@@ -63,15 +244,116 @@ class ConfigStore:
         self.env_path = Path(env_path or settings.env_file_path)
 
     # --- 读取 ---
+    def _rows(self) -> dict[str, Any]:
+        rows = {
+            row["key"]: json.loads(row["value"])
+            for row in self.db.conn.execute("SELECT key, value FROM app_settings")
+        }
+        return rows
+
     def effective(self) -> dict[str, Any]:
-        merged = _defaults(self.settings)
-        for row in self.db.conn.execute("SELECT key, value FROM app_settings"):
-            value = json.loads(row["value"])
-            if row["key"] in merged:
-                merged[row["key"]] = value
-        return merged
+        cfg = _defaults(self.settings)
+        rows = self._rows()
+
+        if "providers" in rows:
+            providers = [normalize_provider(p) for p in rows["providers"]]
+        elif any(key in rows for key in ("primary", "fallback", "embedding")):
+            providers, legacy_roles = self._from_legacy(rows)
+        else:
+            providers = cfg["providers"]
+
+        roles = normalize_roles(providers, rows["roles"] if "roles" in rows else cfg["roles"])
+        cfg["providers"] = providers
+        cfg["roles"] = roles
+
+        for key in ("ui", "trash", "proactive"):
+            if key in rows:
+                cfg[key] = rows[key]
+
+        by_id = {p["id"]: p for p in providers}
+        cfg["primary"] = _provider_view(by_id.get(roles["chat_primary"]))
+        cfg["fallback"] = _provider_view(
+            next((by_id[pid] for pid in roles["chat_fallbacks"] if pid in by_id), None)
+        )
+        embedding = by_id.get(roles["embedding"])
+        embedding_view = _provider_view(embedding) or {"provider": None, "model": None, "dim": None}
+        embedding_view["dim"] = (embedding or {}).get("dim") or self.settings.embed_dim
+        cfg["embedding"] = embedding_view
+        return cfg
+
+    def _from_legacy(self, rows: dict[str, Any]) -> tuple[list[dict], dict]:
+        """把旧版 primary/fallback/embedding 三件套迁移成 provider 列表。"""
+        providers: list[dict] = []
+        primary = rows.get("primary") or {}
+        if primary:
+            providers.append(
+                normalize_provider(
+                    {
+                        "id": "default-chat",
+                        "kind": "chat",
+                        "type": primary.get("provider") or "deepseek",
+                        "base_url": primary.get("base_url") or "",
+                        "model": primary.get("model") or "",
+                        "enabled": True,
+                    }
+                )
+            )
+        fallback = rows.get("fallback") or {}
+        if fallback:
+            providers.append(
+                normalize_provider(
+                    {
+                        "id": "default-fallback",
+                        "kind": "chat",
+                        "type": fallback.get("provider") or "openai_compat",
+                        "base_url": fallback.get("base_url") or "",
+                        "model": fallback.get("model") or "",
+                        "enabled": True,
+                    }
+                )
+            )
+        embedding = rows.get("embedding") or {}
+        if embedding:
+            providers.append(
+                normalize_provider(
+                    {
+                        "id": "default-embedding",
+                        "kind": "embedding",
+                        "type": embedding.get("provider") or "ollama",
+                        "base_url": embedding.get("base_url") or "",
+                        "model": embedding.get("model") or "",
+                        "dim": embedding.get("dim"),
+                        "enabled": True,
+                    }
+                )
+            )
+        if not providers:
+            providers, roles = _default_provider(self.settings, fake=False)
+            return providers, roles
+        chat_ids = [p["id"] for p in providers if p["kind"] == "chat"]
+        embed_ids = [p["id"] for p in providers if p["kind"] == "embedding"]
+        roles = {
+            "chat_primary": chat_ids[0] if chat_ids else None,
+            "chat_fallbacks": chat_ids[1:],
+            "embedding": embed_ids[0] if embed_ids else None,
+        }
+        return providers, roles
+
+    # --- 密钥 ---
+    def key_for(self, provider_id: str) -> str:
+        value = os.environ.get(provider_key_env(provider_id))
+        if value:
+            return value
+        return os.environ.get(ENV_KEY) or self.settings.ai_api_key or ""
+
+    def key_status(self, provider_id: str) -> dict[str, Any]:
+        key = self.key_for(provider_id)
+        if not key:
+            return {"configured": False, "hint": None}
+        return {"configured": True, "hint": "…" + key[-4:] if len(key) > 8 else "…"}
 
     def api_key(self) -> str:
+        """旧版单 Key 接口，保留给兼容路径与脚本使用。"""
         return os.environ.get(ENV_KEY) or self.settings.ai_api_key or ""
 
     def api_key_status(self) -> dict[str, Any]:
@@ -82,48 +364,74 @@ class ConfigStore:
 
     # --- 写入 ---
     def patch(self, changes: dict[str, Any]) -> dict[str, Any]:
-        """部分更新；`api_key` 单独处理（写 .env，不入库）。返回合并后的完整配置。"""
+        """部分更新；`provider_keys` / `api_key` 写 .env，不入库。"""
         cfg = self.effective()
-        api_key = changes.get("api_key")
         now = now_iso()
-        for key, value in changes.items():
-            if key == "api_key":
-                continue
-            if key not in cfg:
-                raise ValueError(f"未知设置项: {key}")
-            cfg[key] = value
-            self.db.conn.execute(
-                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET "
-                "value=excluded.value, updated_at=excluded.updated_at",
-                (key, json.dumps(value, ensure_ascii=False), now),
-            )
-        if api_key:
-            self._write_env_key(str(api_key))
-        self.db.conn.commit()
-        return cfg
 
-    def _write_env_key(self, key: str) -> None:
-        """把 AI_API_KEY 写进 .env（保留其它行与注释），并同步当前进程环境变量。"""
-        key = key.strip()
-        if not key:
+        if "providers" in changes:
+            providers = [normalize_provider(p) for p in changes["providers"]]
+            if len(providers) > MAX_PROVIDERS:
+                raise ValueError(f"提供商数量不能超过 {MAX_PROVIDERS} 个")
+            ids = [p["id"] for p in providers]
+            if len(ids) != len(set(ids)):
+                raise ValueError("提供商 id 不能重复")
+            cfg["providers"] = providers
+            self._save("providers", providers, now)
+        if "roles" in changes:
+            roles = normalize_roles(cfg["providers"], dict(changes["roles"]))
+            cfg["roles"] = roles
+            self._save("roles", roles, now)
+        for key in ("ui", "trash", "proactive"):
+            if key in changes:
+                cfg[key] = changes[key]
+                self._save(key, changes[key], now)
+
+        keys: dict[str, str] = dict(changes.get("provider_keys") or {})
+        legacy_key = changes.get("api_key")
+        if legacy_key:
+            keys["__legacy__"] = str(legacy_key)
+        for provider_id, key in keys.items():
+            key = str(key).strip()
+            if not key:
+                continue
+            if provider_id == "__legacy__":
+                self._write_env(ENV_KEY, key)
+            else:
+                if provider_id not in {p["id"] for p in cfg["providers"]}:
+                    raise ValueError(f"未知提供商：{provider_id!r}")
+                self._write_env(provider_key_env(provider_id), key)
+        self.db.conn.commit()
+        return self.effective()
+
+    def _save(self, key: str, value: Any, now: str) -> None:
+        self.db.conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET "
+            "value=excluded.value, updated_at=excluded.updated_at",
+            (key, json.dumps(value, ensure_ascii=False), now),
+        )
+
+    def _write_env(self, variable: str, value: str) -> None:
+        """把某个变量写进 .env（保留其它行与注释），并同步当前进程环境变量。"""
+        value = value.strip()
+        if not value:
             return
         lines: list[str] = []
         if self.env_path.exists():
             lines = self.env_path.read_text(encoding="utf-8").splitlines()
-        target = f"{ENV_KEY}="
+        target = f"{variable}="
         replaced = False
         out: list[str] = []
         for line in lines:
             stripped = line.strip()
-            if stripped.startswith(target) or stripped.startswith(f"# {ENV_KEY}="):
-                out.append(f"{target}{key}")
+            if stripped.startswith(target) or stripped.startswith(f"# {target}"):
+                out.append(f"{target}{value}")
                 replaced = True
             else:
                 out.append(line)
         if not replaced:
-            out.append(f"{target}{key}")
+            out.append(f"{target}{value}")
         self.env_path.parent.mkdir(parents=True, exist_ok=True)
         self.env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
-        os.environ[ENV_KEY] = key
-        log.info("已更新 %s 中的 %s（值不落日志）", self.env_path.name, ENV_KEY)
+        os.environ[variable] = value
+        log.info("已更新 %s 中的 %s（值不落日志）", self.env_path.name, variable)

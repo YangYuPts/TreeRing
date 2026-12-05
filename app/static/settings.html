@@ -14,97 +14,149 @@
       <span class="tagline">模型与管道</span>
     </div>
     <div class="auth">
-      <a class="back-link" href="/">← 返回时间线</a>
+      <a class="back-link" href="/">← 返回聊天</a>
     </div>
   </header>
 
   <main class="settings-main">
     <p id="need-token" class="notice" hidden>
-      还没有保存 AUTH_TOKEN。请先回时间线页填入 token，再回到这里。
+      还没有保存 AUTH_TOKEN。请先回聊天页填入 token，再回到这里。
     </p>
 
     <section class="card">
-      <h2>对话模型</h2>
-      <p class="hint">所有 AI 调用（时间解析、事件抽取、话题提问）都用这里的模型；主模型失败时自动尝试回退模型。</p>
-      <label class="field">主模型
-        <select id="primary-model"></select>
-      </label>
-      <label class="field">回退模型（可选）
-        <select id="fallback-model"></select>
-      </label>
-      <details class="advanced">
-        <summary>高级：自定义接口地址</summary>
-        <label class="field">主模型 Base URL
-          <input id="primary-base" type="text" placeholder="https://api.deepseek.com">
-        </label>
-        <label class="field">回退模型 Base URL
-          <input id="fallback-base" type="text" placeholder="留空则用该 provider 的默认地址">
-        </label>
-      </details>
+      <div class="card-head">
+        <div>
+          <h2>模型服务</h2>
+          <p class="hint">可以添加任意多个模型服务：对话模型（主 + 多级备用）和嵌入模型。所有 AI 调用都从下面选。</p>
+        </div>
+        <button id="add-provider" type="button" class="primary small">+ 添加提供商</button>
+      </div>
+      <div id="provider-list" class="provider-list"></div>
     </section>
 
     <section class="card">
-      <h2>API Key</h2>
-      <p class="hint">云端模型（DeepSeek）需要 Key。保存时写入服务器本地 .env，不进数据库、不进 git。</p>
-      <label class="field">API Key
-        <input id="api-key" type="password" placeholder="sk-..." autocomplete="off">
-      </label>
-      <p class="hint" id="api-key-state">未配置</p>
-      <div class="actions">
-        <button id="save-key" type="button">保存 Key</button>
-        <span id="key-status" class="status" role="status"></span>
+      <h2>角色绑定</h2>
+      <p class="hint">主对话失败会自动尝试备用对话（按勾选顺序）。嵌入模型决定语义检索与向量维度。</p>
+      <div class="roles-grid">
+        <label class="field">主对话模型
+          <select id="role-primary"></select>
+        </label>
+        <label class="field">嵌入模型
+          <select id="role-embedding"></select>
+        </label>
+      </div>
+      <div class="field">
+        <span class="field-label">备用对话模型（可多选，按顺序回退）</span>
+        <div id="role-fallbacks" class="check-group"></div>
       </div>
     </section>
 
     <section class="card">
-      <h2>Embedding 模型</h2>
-      <p class="hint">语义检索用的向量模型，走本机 Ollama（默认 127.0.0.1:11434）。</p>
-      <label class="field">Embedding 模型
-        <select id="embed-model"></select>
-      </label>
-      <label class="field">向量维度
-        <input id="embed-dim" type="number" min="8" max="16384">
-      </label>
-      <details class="advanced">
-        <summary>高级：Ollama 地址</summary>
-        <label class="field">Base URL
-          <input id="embed-base" type="text" placeholder="http://127.0.0.1:11434">
-        </label>
-      </details>
-      <p class="hint">维度必须与模型一致（qwen3-embedding:0.6b = 1024）。切换维度会重建向量缓存，当前阶段没有数据，无影响。</p>
-    </section>
-
-    <section class="card">
       <h2>主动提问</h2>
-      <label class="field">触发策略
-        <select id="proactive-trigger">
-          <option value="on_open">打开页面时</option>
-          <option value="daily">每天一次</option>
-          <option value="weekly">每周一次</option>
-          <option value="off">关闭</option>
-        </select>
-      </label>
-      <label class="field">每轮最多提问条数
-        <input id="proactive-limit" type="number" min="1" max="5">
-      </label>
+      <div class="roles-grid">
+        <label class="field">触发策略
+          <select id="proactive-trigger">
+            <option value="on_open">打开页面时</option>
+            <option value="daily">每天一次</option>
+            <option value="weekly">每周一次</option>
+            <option value="off">关闭</option>
+          </select>
+        </label>
+        <label class="field">每轮最多提问条数
+          <input id="proactive-limit" type="number" min="1" max="5">
+        </label>
+      </div>
     </section>
 
     <section class="card">
-      <h2>界面</h2>
+      <h2>界面与数据</h2>
       <label class="check-row">
         <input id="confirm-delete-pref" type="checkbox">
         删除经历前二次确认
       </label>
-      <p class="hint">开启时点击删除会先弹确认窗口；在确认窗口勾选「以后都不提示」会自动关闭这里的开关。</p>
+      <div class="roles-grid">
+        <label class="field">回收站保留天数
+          <input id="trash-days" type="number" min="0" max="3650">
+        </label>
+      </div>
+      <p class="hint">0 表示不自动清理；彻底删除始终需要确认。</p>
     </section>
 
     <div class="actions">
       <button id="save" type="button" class="primary">保存设置</button>
-      <button id="test-chat" type="button">测试对话</button>
-      <button id="test-embed" type="button">测试 Embedding</button>
+      <button id="test-chat" type="button">测试主对话</button>
+      <button id="test-embed" type="button">测试嵌入</button>
       <span id="status" class="status" role="status"></span>
     </div>
   </main>
+
+  <dialog id="provider-dialog" class="editor wide">
+    <form id="provider-form" method="dialog">
+      <h3 id="provider-title">添加提供商</h3>
+      <div class="form-grid">
+        <label class="field">名称
+          <input id="p-name" type="text" placeholder="例如：DeepSeek / 本机 Ollama">
+        </label>
+        <label class="field">ID（唯一标识，可留空自动生成）
+          <input id="p-id" type="text" placeholder="deepseek-main">
+        </label>
+        <label class="field">类型
+          <select id="p-type">
+            <option value="deepseek">DeepSeek</option>
+            <option value="openai_compat">OpenAI 兼容</option>
+            <option value="ollama">Ollama</option>
+            <option value="fake">假模型（开发）</option>
+          </select>
+        </label>
+        <label class="field">用途
+          <select id="p-kind">
+            <option value="chat">对话</option>
+            <option value="embedding">嵌入</option>
+          </select>
+        </label>
+        <label class="field span-2">Base URL
+          <input id="p-base" type="text" placeholder="https://api.deepseek.com">
+        </label>
+        <label class="field span-2">模型名称
+          <input id="p-model" type="text" list="model-options" placeholder="deepseek-chat">
+        </label>
+        <label class="field span-2">API Key（留空表示不修改；写入 .env，不入库）
+          <input id="p-key" type="password" autocomplete="off" placeholder="sk-... / 留空">
+        </label>
+        <label class="field" id="p-dim-field" hidden>向量维度
+          <input id="p-dim" type="number" min="8" max="16384" placeholder="1024">
+        </label>
+        <label class="field">温度
+          <input id="p-temp" type="number" step="0.1" min="0" max="2" placeholder="默认">
+        </label>
+        <label class="field">最大输出 token
+          <input id="p-max" type="number" min="1" placeholder="默认">
+        </label>
+        <label class="field">top_p
+          <input id="p-topp" type="number" step="0.05" min="0" max="2" placeholder="默认">
+        </label>
+        <label class="field">超时（秒）
+          <input id="p-timeout" type="number" min="1" placeholder="默认">
+        </label>
+        <label class="field span-2">自定义请求体（JSON，可选，原样合并进请求）
+          <textarea id="p-extra" rows="3" placeholder='{"chat_template_kwargs": {"enable_thinking": false}}'></textarea>
+        </label>
+        <label class="field span-2">备注
+          <input id="p-note" type="text" placeholder="可选">
+        </label>
+        <label class="check-row span-2">
+          <input id="p-enabled" type="checkbox" checked>
+          启用
+        </label>
+      </div>
+      <p id="p-status" class="status" role="status"></p>
+      <div class="editor-actions">
+        <button id="p-test" type="button">测试这个提供商</button>
+        <button type="button" id="p-cancel">取消</button>
+        <button id="p-save" type="button" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="token-dialog" class="editor">
     <form method="dialog">
@@ -118,6 +170,7 @@
     </form>
   </dialog>
 
+  <datalist id="model-options"></datalist>
   <script src="/static/settings.js"></script>
 </body>
 </html>

@@ -587,19 +587,37 @@ topics  ──< topic_probes >── entries
 #### 设置（settings）
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/settings` | 读取用户设置 |
-| PATCH | `/settings` | 更新设置（主动提问触发策略等） |
+| GET | `/settings` | 读取用户设置（提供商列表、角色绑定、主动提问等） |
+| PATCH | `/settings` | 部分更新设置（提供商/角色/主动提问/回收站/界面） |
+| GET | `/settings/models` | 可选的模型目录（DeepSeek 内置 + 本机 Ollama 探测） |
+| POST | `/settings/test-chat` | 测试对话（可传 `provider_id` 只测某条提供商） |
+| POST | `/settings/test-embedding` | 测试嵌入（同上，返回维度） |
+| GET | `/settings/env-name` | 该提供商 Key 会写入的 `.env` 变量名 |
 
-**设置项（MVP）**
+**设置项（v2：多提供商 + 角色绑定）**
 ```json
 {
-  "proactive_trigger": "on_open",   // 'on_open' | 'daily' | 'weekly' | 'off'
-  "proactive_limit": 1,
-  "ui": { "confirm_delete": true }, // 删除前是否二次确认
-  "trash": { "retention_days": 30 },// 回收站保留天数，0=永不自动清理
-  "ai_provider": "local"
+  "providers": [
+    {
+      "id": "deepseek-main",
+      "kind": "chat",                    // 'chat' | 'embedding'
+      "type": "deepseek",                // 'fake' | 'deepseek' | 'ollama' | 'openai_compat'
+      "name": "DeepSeek",
+      "base_url": "https://api.deepseek.com",
+      "model": "deepseek-chat",
+      "enabled": true,
+      "params": { "temperature": 0.7, "max_tokens": 2048, "timeout": 60 },
+      "note": ""
+    }
+  ],
+  "roles": { "chat_primary": "deepseek-main", "chat_fallbacks": [], "embedding": "qwen-emb" },
+  "proactive": { "trigger": "on_open", "limit": 1 },
+  "ui": { "confirm_delete": true },
+  "trash": { "retention_days": 30 }
 }
 ```
+只有 `roles` 指向的提供商会进入调用链；每条提供商的 Key 单独写 `.env` 的
+`TREERING_KEY_<ID>`（接口只回显末四位），切换模型/地址即时生效，无需重启。
 
 ---
 

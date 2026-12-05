@@ -84,6 +84,7 @@
 | D055 | 2026-12-05 | 首页改为**聊天式界面**（`/` → `chat.html`），原时间线页挪到 `/timeline`；新增 `chat_messages` 表与 `POST /chat/say`（一句话落 entry + 入队抽取 + 同步回应与至多一个追问）、`GET /chat/messages`、`POST /chat/open`（离开 6 小时后主动开场）；回应与追问由 `app/chat_engine.py` 一次生成，沿用 §7 缺口规则但不预排问题 | 用户要求「界面像在和一个朋友聊天一样，重点开发主动提问」；聊天降低记录门槛，AI 接话 + 单问比表单更自然；对话历史独立于 entries，事实仍只来自 entries | 本次实现 |
 | D056 | 2026-12-05 | `/chat/open` 增加**续问**：最后一条消息是助手且带未答问题（`_pending_question`）时，走 `compose_resume` 接着该问题问（响应 `resumed=true`），而不是重新开场；6 小时内仍不打扰；助手消息带问题即视为待答，用户答完（或收住）后自然消失 | 用户要求「离开切回来时，如果上次的话题还没问完，AI 可以接着问，而不是重新开场」；同一话题被打断后重开会让对话割裂，也会丢掉刚建立的情境 | 本次实现 |
 | D057 | 2026-12-05 | AstrBot 插件接入「我会永远陪着你」的 **external-memory-provider v1**：遍历 `get_all_stars()` 找 `astrbot_plugin_private_companion` → `star_cls.extension_api`，注册 `read/write` provider（前台回复、后台主动联系/日记共用），并开放 `treering_search_timeline` / `treering_remember` 两个 LLM 工具给其他插件；不改对方代码 | 用户要求直接接入陪伴插件实现主动提问，同时适配其他插件；这是对方公开的扩展契约，随其版本升级最稳；fork 或读对方数据库会耦合 | 本次实现 |
+| D058 | 2026-12-05 | 设置页 v2：模型服务改为「提供商列表」+「角色绑定」（参考 AstrBot）。每条提供商含 `id/kind/type/name/base_url/model/enabled/params/note`，可增删改；`roles.chat_primary` + `chat_fallbacks`（≤5）+ `embedding` 指向提供商；Key 按提供商写 `.env` 的 `TREERING_KEY_<ID>`（旧 `AI_API_KEY` 兜底，接口只回显末四位）；PATCH 即时重建调用链，维度变化自动重建向量表 | 用户要求「参考 AstrBot 结构，自定义范围更大」；单一「主/备/嵌入」三件套无法表达多级回退与多个嵌入模型；逐提供商 Key 避免换模型时互相覆盖 | 本次实现 |
 
 ---
 
@@ -127,7 +128,7 @@
 | Docker Desktop | **决定不装**（见 D030） | 部署目标机已装 Docker；开发用 `uv run uvicorn` 原生跑，容器文件首次部署时补 |
 | 鸿蒙 SDK / 真机签名 | 待定 | DevEco 已装，SDK 是否下载完需在 IDE 内确认 |
 | Ollama | ✅ 已装（2026-12-05） | 服务 `127.0.0.1:11434`；已拉 `qwen3-embedding:0.6b`（1024 维） |
-| DeepSeek API Key | **待填写** | 打开 `/settings` 页填入并保存，写入 `.env` 的 `AI_API_KEY`（见 D037） |
+| DeepSeek API Key | **待填写** | 打开 `/settings` 页在对应提供商里填入并保存，写入 `.env` 的 `TREERING_KEY_<ID>`（见 D058） |
 
 ---
 

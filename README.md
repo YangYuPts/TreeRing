@@ -36,7 +36,7 @@ TreeRing 的出发点是三件事：
 |---|---|
 | 后端 | Python 3.12 · FastAPI · 进程内 asyncio 队列 |
 | 存储 | SQLite（WAL）+ sqlite-vec |
-| AI | 可替换的 provider 组合：主对话 + 回退对话 + embedding，全部在设置页切换 |
+| AI | 可替换的 provider 组合：主对话 + 多级回退对话 + embedding，全部在设置页增删改并即时切换 |
 | Embedding | 开发期 Ollama `qwen3-embedding:0.6b`（1024 维）；目标 Qwen3-Embedding-8B（4096 维，独立部署） |
 | 客户端 | Web PWA（React/Svelte）· 鸿蒙（先 Web 嵌入）· AstrBot 插件 |
 | 部署 | Docker Compose + Caddy（仓库提供容器文件，开发期不依赖 Docker） |
@@ -92,11 +92,12 @@ uv run uvicorn app.main:app --port 8000 --reload
    ollama pull qwen3-embedding:0.6b
    ```
 2. 打开右上角 **⚙ 设置**（<http://127.0.0.1:8000/settings>）：
-   - 主模型选 `deepseek-chat`（或 `deepseek-reasoner`），回退模型可留空；
-   - 在「API Key」里填入 DeepSeek Key 并保存——会写入服务器本地 `.env` 的 `AI_API_KEY`，不落数据库；
-   - Embedding 模型选 `qwen3-embedding:0.6b`，维度会自动填 1024；
-   - 点「测试对话」「测试 Embedding」确认连通，再点「保存设置」。
-3. 设置即时生效，无需重启。维度变化会自动重建向量缓存（P7）。
+   - 「模型服务」里已带两条默认项：`default-chat`（DeepSeek 对话）与 `default-embedding`（Ollama 嵌入），也可以点「添加提供商」建多条；
+   - 每条提供商填 类型 / 地址 / 模型名；展开「高级参数」可改温度、最大 token、超时与自定义请求体（JSON）；
+   - 保存后点该条的「测试」，确认对话或嵌入连通；
+   - 在「角色绑定」里指定主对话、备用对话（可勾多条做多级回退）与嵌入模型；
+   - 每条提供商的 Key 单独保存：点「编辑」填 Key 再保存，会写入服务器本地 `.env` 的 `TREERING_KEY_<ID>`，数据库里没有明文，设置页只回显末四位。
+3. 点「保存设置」即时生效，无需重启。维度变化会自动重建向量缓存（P7）。
 
 ### 检索
 

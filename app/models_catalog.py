@@ -1,6 +1,7 @@
-"""可用模型清单：DeepSeek 静态列表 + 本机/远端 Ollama 已拉取模型。
+"""可用模型清单：DeepSeek 静态列表 + 各 Ollama 地址上已拉取的模型。
 
-前端设置页用这份数据渲染下拉框；embedding 候选项顺带查询维度。
+前端设置页用这份数据渲染候选模型下拉框；embedding 候选项顺带查询维度。
+地址来自用户已配置的 provider（type=ollama），不再只看旧的三件套配置。
 """
 
 from __future__ import annotations
@@ -64,11 +65,11 @@ async def _ollama_embed_dim(base_url: str, model: str) -> int | None:
     return None
 
 
-async def catalog(cfg: dict, api_key: str, settings: object) -> dict:
+async def catalog(cfg: dict, store: object, settings: object) -> dict:
     bases: list[str] = []
-    for spec in (cfg.get("primary"), cfg.get("embedding")):
-        if spec and spec.get("provider") == "ollama" and spec.get("base_url"):
-            bases.append(str(spec["base_url"]))
+    for provider in cfg.get("providers") or []:
+        if provider.get("type") == "ollama" and provider.get("base_url"):
+            bases.append(str(provider["base_url"]))
     default_base = str(getattr(settings, "ollama_base_url", "") or "http://127.0.0.1:11434")
     if default_base not in bases:
         bases.append(default_base)
@@ -91,9 +92,15 @@ async def catalog(cfg: dict, api_key: str, settings: object) -> dict:
     for model, dim in zip(embedding, dims, strict=False):
         model["dim"] = dim
 
+    deepseek_configured = any(
+        provider.get("type") == "deepseek" and store.key_status(provider["id"])["configured"]
+        for provider in cfg.get("providers") or []
+    )
+
     return {
         "chat": DEEPSEEK_MODELS + [m for m in ollama_models if m["kind"] == "chat"],
         "embedding": embedding,
-        "deepseek_key_configured": bool(api_key),
+        "deepseek_key_configured": deepseek_configured,
         "ollama_online": ollama_online,
+        "ollama_bases": bases,
     }

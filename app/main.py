@@ -55,7 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         store = ConfigStore(db, settings)
         cfg = store.effective()
         db.ensure_vec(cfg["embedding"]["dim"])
-        bundle = build_bundle(cfg, store.api_key(), settings)
+        bundle = build_bundle(cfg, store, settings)
         worker = PipelineWorker(db, bundle)
         await worker.start()
         app.state.db = db

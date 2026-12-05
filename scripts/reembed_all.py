@@ -35,7 +35,7 @@ async def _run(db_path: Path | None) -> int:
         if not db.vector_enabled:
             print("[FAIL] sqlite-vec is not available", file=sys.stderr)
             return 1
-        bundle = build_bundle(cfg, store.api_key(), settings)
+        bundle = build_bundle(cfg, store, settings)
 
         entries = db.conn.execute(
             "SELECT id, content FROM entries WHERE deleted_at IS NULL"

@@ -44,8 +44,9 @@ def _year_candidate(year: int, raw: str) -> dict:
 class FakeProvider:
     """规则版假 AI：时间解析按中文相对时间，事件抽取按句子切分。"""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, dim: int | None = None) -> None:
         self.settings = settings
+        self.dim = int(dim or settings.embed_dim)
 
     async def complete(self, messages: list[dict], **kwargs) -> str:
         text = self._user_text(messages)
@@ -156,7 +157,7 @@ class FakeProvider:
 
     async def embed(self, text: str) -> list[float]:
         """确定性伪向量：同一文本永远得到同一结果（P7 幂等要求）。"""
-        dim = self.settings.embed_dim
+        dim = self.dim
         digest = hashlib.shake_256(text.encode("utf-8")).digest(dim * 4)
         values = struct.unpack(f"<{dim}f", digest)
         norm = sum(v * v for v in values) ** 0.5 or 1.0

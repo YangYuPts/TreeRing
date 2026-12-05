@@ -1,291 +1,470 @@
-/* 设置页：模型选择、Key、embedding 维度，全部走 /api/v1/settings。 */
+/* 设置页：多提供商（对话/嵌入）+ 角色绑定 + 参数与 Key。
+   参考 AstrBot 的「服务提供商」结构，但保持单文件零构建。 */
 "use strict";
 
 const TOKEN_KEY = "treering.token";
 const LEGACY_TOKEN_KEY = "treering_token";
-const $ = (id) => document.getElementById(id);
+const $ = (selector) => document.querySelector(selector);
 
-const state = { catalog: null, settings: null };
-
-const PROVIDER_LABEL = {
-  deepseek: "DeepSeek 云端",
-  ollama: "Ollama 本地",
-  openai_compat: "OpenAI 兼容",
-  fake: "假 AI（测试）",
+const state = {
+  providers: [],
+  roles: { chat_primary: null, chat_fallbacks: [], embedding: null },
+  types: [],
+  catalog: { chat: [], embedding: [] },
 };
+let editingId = null;
+let pendingDeleteId = null;
 
 function token() {
-  return (
-    localStorage.getItem(TOKEN_KEY) ||
-    localStorage.getItem(LEGACY_TOKEN_KEY) ||
-    ""
-  );
+  return localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || "";
+}
+
+function saveToken(value) {
+  localStorage.setItem(TOKEN_KEY, value);
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
 async function api(path, options = {}) {
-  const resp = await fetch(path, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token()}`,
-      ...(options.headers || {}),
-    },
-  });
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+  const resp = await fetch(path, { ...options, headers: { ...headers, Authorization: `Bearer ${token()}` } });
+  if (resp.status === 401) {
+    openTokenDialog();
+    throw new Error("未授权");
+  }
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    const message = data && data.error ? data.error.message : `HTTP ${resp.status}`;
-    throw new Error(message);
+    throw new Error((data && data.error && data.error.message) || `HTTP ${resp.status}`);
   }
   return data;
 }
 
-function status(elementId, message, isError = false) {
-  const el = $(elementId);
+function status(text, isError = false) {
+  const el = $("#status");
   if (!el) return;
-  el.textContent = message;
-  el.classList.toggle("error", isError);
+  el.textContent = text || "";
+  el.classList.toggle("error", Boolean(isError));
 }
 
-function specValue(spec) {
-  if (!spec) return "";
-  return JSON.stringify({
-    provider: spec.provider,
-    model: spec.model || "",
-    base_url: spec.base_url || "",
-  });
+function providerStatus(text, isError = false) {
+  const el = $("#p-status");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("error", Boolean(isError));
 }
 
-function parseValue(value) {
-  return value ? JSON.parse(value) : null;
+/* ---------- 加载与渲染 ---------- */
+
+async function load() {
+  if (!token()) {
+    $("#need-token").hidden = false;
+    openTokenDialog();
+    return;
+  }
+  $("#need-token").hidden = true;
+  try {
+    const [cfg, catalog] = await Promise.all([
+      api("/api/v1/settings"),
+      api("/api/v1/settings/models"),
+    ]);
+    state.providers = cfg.providers || [];
+    state.roles = cfg.roles || state.roles;
+    state.types = cfg.types || [];
+    state.catalog = catalog || { chat: [], embedding: [] };
+    renderModels();
+    renderProviders();
+    renderRoles();
+    fillSettings(cfg);
+  } catch (err) {
+    status(`加载失败：${err.message}`, true);
+  }
 }
 
-function ensureOption(select, value, label) {
-  if (!value) return;
-  const exists = Array.from(select.options).some((o) => o.value === value);
-  if (!exists) {
+function renderModels() {
+  const datalist = $("#model-options");
+  datalist.innerHTML = "";
+  const seen = new Set();
+  for (const item of [...state.catalog.chat, ...state.catalog.embedding]) {
+    if (!item.model || seen.has(item.model)) continue;
+    seen.add(item.model);
     const option = document.createElement("option");
-    option.value = value;
-    option.textContent = label;
+    option.value = item.model;
+    option.label = `${item.label || item.model}（${item.provider}）`;
+    datalist.appendChild(option);
+  }
+}
+
+function providerLabel(provider) {
+  return `${provider.name || provider.id} · ${provider.model || provider.type_label || provider.type}`;
+}
+
+function renderProviders() {
+  const list = $("#provider-list");
+  list.innerHTML = "";
+  const groups = [
+    ["chat", "对话模型", state.providers.filter((p) => p.kind === "chat")],
+    ["embedding", "嵌入模型", state.providers.filter((p) => p.kind === "embedding")],
+  ];
+  for (const [kind, title, items] of groups) {
+    const heading = document.createElement("h3");
+    heading.className = "provider-group-title";
+    heading.textContent = `${title}（${items.length}）`;
+    list.appendChild(heading);
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = kind === "chat" ? "还没有对话模型，点右上角添加。" : "还没有嵌入模型，语义检索会不可用。";
+      list.appendChild(empty);
+      continue;
+    }
+    for (const provider of items) list.appendChild(providerRow(provider, kind));
+  }
+}
+
+function providerRow(provider, kind) {
+  const row = document.createElement("div");
+  row.className = "provider-row";
+  row.dataset.id = provider.id;
+
+  const isPrimary = state.roles.chat_primary === provider.id;
+  const isFallback = (state.roles.chat_fallbacks || []).includes(provider.id);
+  const isEmbedding = state.roles.embedding === provider.id;
+  const badges = [];
+  if (isPrimary) badges.push('<span class="pill accent">主对话</span>');
+  if (isEmbedding) badges.push('<span class="pill accent">嵌入</span>');
+  if (isFallback) badges.push('<span class="pill">备用</span>');
+  if (!provider.enabled) badges.push('<span class="pill muted">已停用</span>');
+  const keyText = provider.key && provider.key.configured ? `Key 已配置 ${provider.key.hint}` : "未配置 Key";
+
+  row.innerHTML = `
+    <div class="provider-main">
+      <div class="provider-name">
+        <strong>${escapeHtml(provider.name || provider.id)}</strong>
+        <span class="pill">${escapeHtml(provider.type_label || provider.type)}</span>
+        ${badges.join("")}
+      </div>
+      <div class="provider-meta">
+        ${escapeHtml(provider.model || "（未填模型）")}
+        ${provider.base_url ? " · " + escapeHtml(provider.base_url) : ""}
+        · ${escapeHtml(keyText)}
+      </div>
+    </div>
+    <div class="provider-actions">
+      <button type="button" data-act="edit">编辑</button>
+      <button type="button" data-act="test">测试</button>
+      <button type="button" class="ghost" data-act="del">删除</button>
+    </div>`;
+
+  row.querySelector('[data-act="edit"]').addEventListener("click", () => openDialog(provider));
+  row.querySelector('[data-act="test"]').addEventListener("click", (event) => testProvider(provider, event.currentTarget));
+  row.querySelector('[data-act="del"]').addEventListener("click", () => removeProvider(provider));
+  return row;
+}
+
+function renderRoles() {
+  const chatProviders = state.providers.filter((p) => p.kind === "chat" && p.enabled);
+  const embedProviders = state.providers.filter((p) => p.kind === "embedding" && p.enabled);
+
+  fillSelect($("#role-primary"), chatProviders, "（未设置）", state.roles.chat_primary);
+  fillSelect($("#role-embedding"), embedProviders, "（未设置）", state.roles.embedding);
+
+  const box = $("#role-fallbacks");
+  box.innerHTML = "";
+  const fallbacks = state.roles.chat_fallbacks || [];
+  for (const provider of chatProviders) {
+    if (provider.id === state.roles.chat_primary) continue;
+    const label = document.createElement("label");
+    label.className = "check-row";
+    label.innerHTML = `<input type="checkbox" value="${escapeHtml(provider.id)}" ${
+      fallbacks.includes(provider.id) ? "checked" : ""
+    }> ${escapeHtml(providerLabel(provider))}`;
+    box.appendChild(label);
+  }
+  if (!box.children.length) {
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = "添加多个对话模型后，可以在这里勾选备用顺序。";
+    box.appendChild(hint);
+  }
+}
+
+function fillSelect(select, providers, emptyLabel, current) {
+  select.innerHTML = "";
+  const empty = document.createElement("option");
+  empty.value = "";
+  empty.textContent = emptyLabel;
+  select.appendChild(empty);
+  for (const provider of providers) {
+    const option = document.createElement("option");
+    option.value = provider.id;
+    option.textContent = providerLabel(provider);
+    if (provider.id === current) option.selected = true;
     select.appendChild(option);
   }
 }
 
-function fillGrouped(select, items, allowNone) {
-  select.textContent = "";
-  if (allowNone) {
-    const none = document.createElement("option");
-    none.value = "";
-    none.textContent = "不设回退";
-    select.appendChild(none);
-  }
-  const groups = new Map();
-  for (const item of items) {
-    if (!groups.has(item.provider)) {
-      const group = document.createElement("optgroup");
-      group.label = PROVIDER_LABEL[item.provider] || item.provider;
-      groups.set(item.provider, group);
-      select.appendChild(group);
-    }
-    const option = document.createElement("option");
-    option.value = JSON.stringify({
-      provider: item.provider,
-      model: item.model,
-      base_url: item.base_url || "",
-    });
-    option.textContent = item.label || item.model;
-    if (item.dim) option.textContent += `（${item.dim} 维）`;
-    groups.get(item.provider).appendChild(option);
-  }
+function fillSettings(cfg) {
+  $("#proactive-trigger").value = (cfg.proactive && cfg.proactive.trigger) || "on_open";
+  $("#proactive-limit").value = (cfg.proactive && cfg.proactive.limit) || 1;
+  $("#confirm-delete-pref").checked = Boolean(cfg.ui && cfg.ui.confirm_delete);
+  $("#trash-days").value = (cfg.trash && cfg.trash.retention_days) ?? 30;
 }
 
-function render() {
-  const s = state.settings;
-  const cat = state.catalog;
+/* ---------- 提供商增删改 ---------- */
 
-  fillGrouped($("primary-model"), cat.chat, false);
-  fillGrouped($("fallback-model"), cat.chat, true);
-  fillGrouped($("embed-model"), cat.embedding, false);
+function openDialog(provider) {
+  editingId = provider ? provider.id : null;
+  $("#provider-title").textContent = provider ? "编辑提供商" : "添加提供商";
+  $("#p-id").value = provider ? provider.id : "";
+  $("#p-id").disabled = Boolean(provider);
+  $("#p-name").value = provider ? provider.name : "";
+  $("#p-type").value = provider ? provider.type : "deepseek";
+  $("#p-kind").value = provider ? provider.kind : "chat";
+  $("#p-base").value = provider ? provider.base_url : "";
+  $("#p-model").value = provider ? provider.model : "";
+  $("#p-key").value = "";
+  const params = (provider && provider.params) || {};
+  $("#p-temp").value = params.temperature ?? "";
+  $("#p-max").value = params.max_tokens ?? "";
+  $("#p-topp").value = params.top_p ?? "";
+  $("#p-timeout").value = params.timeout ?? "";
+  $("#p-extra").value = params.extra_body ? JSON.stringify(params.extra_body, null, 2) : "";
+  $("#p-note").value = provider ? provider.note || "" : "";
+  $("#p-enabled").checked = provider ? provider.enabled : true;
+  $("#p-dim").value = provider && provider.dim ? provider.dim : "";
+  providerStatus("");
+  syncDialogFields();
+  $("#provider-dialog").showModal();
+}
 
-  $("primary-model").value = specValue(s.primary);
-  ensureOption($("primary-model"), specValue(s.primary), `已配置：${s.primary.model || s.primary.provider}`);
-
-  const fallbackValue = specValue(s.fallback);
-  $("fallback-model").value = fallbackValue;
-  if (s.fallback) {
-    ensureOption(
-      $("fallback-model"),
-      fallbackValue,
-      `已配置：${s.fallback.model || s.fallback.provider}`
-    );
-  }
-
-  const embedValue = specValue(s.embedding);
-  $("embed-model").value = embedValue;
-  ensureOption(
-    $("embed-model"),
-    embedValue,
-    `已配置：${s.embedding.model || s.embedding.provider}`
-  );
-
-  $("primary-base").value = (s.primary && s.primary.base_url) || "";
-  $("fallback-base").value = (s.fallback && s.fallback.base_url) || "";
-  $("embed-base").value = (s.embedding && s.embedding.base_url) || "";
-  $("embed-dim").value = (s.embedding && s.embedding.dim) || "";
-
-  $("proactive-trigger").value = s.proactive.trigger;
-  $("proactive-limit").value = s.proactive.limit;
-  $("confirm-delete-pref").checked = !!(s.ui && s.ui.confirm_delete);
-
-  $("api-key-state").textContent = s.api_key.configured
-    ? `已配置（${s.api_key.hint || ""}）`
-    : "未配置";
-
-  if (!cat.ollama_online) {
-    status("status", "提示：Ollama 未启动或不可达，embedding 下拉可能为空", true);
-  } else if (!s.api_key.configured) {
-    status("status", "提示：还没有 API Key，云端模型暂时不可用");
+function syncDialogFields() {
+  const kind = $("#p-kind").value;
+  $("#p-dim-field").hidden = kind !== "embedding";
+  const type = $("#p-type").value;
+  const placeholders = {
+    deepseek: "https://api.deepseek.com",
+    openai_compat: "https://your-gateway.example.com/v1",
+    ollama: "http://127.0.0.1:11434",
+    fake: "",
+  };
+  $("#p-base").placeholder = placeholders[type] || "";
+  if (!editingId && !$("#p-base").value && placeholders[type]) {
+    $("#p-base").value = placeholders[type];
   }
 }
 
-function syncEmbedDim() {
-  const spec = parseValue($("embed-model").value);
-  if (!spec) return;
-  const item = (state.catalog.embedding || []).find(
-    (m) => m.provider === spec.provider && m.model === spec.model
-  );
-  if (item && item.dim) $("embed-dim").value = item.dim;
+function slug(text) {
+  const base = String(text || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 24);
+  return base;
 }
 
-function modelBaseFor(spec) {
-  if (!spec) return "";
-  if (spec.provider === "deepseek") return "https://api.deepseek.com";
-  if (spec.provider === "ollama") return "http://127.0.0.1:11434";
-  return "";
-}
-
-async function load() {
-  if (!token()) {
-    $("need-token").hidden = false;
-    $("token-dialog").showModal();
+async function saveProvider() {
+  const kind = $("#p-kind").value;
+  const type = $("#p-type").value;
+  let id = ($("#p-id").value || slug($("#p-name").value) || `provider-${Date.now() % 10000}`).trim();
+  if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) {
+    providerStatus("ID 只能用开头小写字母/数字，后面可含 - 和 _，最长 32", true);
     return;
   }
-  $("need-token").hidden = true;
-  try {
-    const [catalog, settings] = await Promise.all([
-      api("/api/v1/settings/models"),
-      api("/api/v1/settings"),
-    ]);
-    state.catalog = catalog;
-    state.settings = settings;
-    render();
-  } catch (err) {
-    if (String(err.message).includes("unauthorized") || String(err.message).includes("401")) {
-      localStorage.removeItem(TOKEN_KEY);
-      $("need-token").hidden = false;
-      $("token-dialog").showModal();
-      return;
-    }
-    status("status", `加载失败：${err.message}`, true);
-  }
-}
-
-async function save(extra = {}, statusId = "status") {
-  const primary = parseValue($("primary-model").value);
-  const fallback = parseValue($("fallback-model").value);
-  const embedding = parseValue($("embed-model").value);
-  if (!primary) throw new Error("请先选择主对话模型");
-  if (!embedding) throw new Error("请先选择 embedding 模型");
-
-  primary.base_url = $("primary-base").value.trim();
-  if (fallback) fallback.base_url = $("fallback-base").value.trim();
-  embedding.base_url = $("embed-base").value.trim();
-  embedding.dim = Number($("embed-dim").value);
-
-  const body = {
-    primary,
-    fallback: fallback || null,
-    embedding,
-    proactive: {
-      trigger: $("proactive-trigger").value,
-      limit: Number($("proactive-limit").value),
-    },
-    ui: { confirm_delete: $("confirm-delete-pref").checked },
-    ...extra,
+  const provider = {
+    id,
+    kind,
+    type,
+    name: $("#p-name").value.trim(),
+    base_url: $("#p-base").value.trim(),
+    model: $("#p-model").value.trim(),
+    enabled: $("#p-enabled").checked,
+    note: $("#p-note").value.trim(),
+    params: {},
   };
-  const data = await api("/api/v1/settings", {
-    method: "PATCH",
-    body: JSON.stringify(body),
-  });
-  state.settings = data;
-  status(statusId, "已保存，立即生效");
-  return data;
-}
-
-async function testChat() {
-  status("status", "测试对话中…");
-  try {
-    const data = await api("/api/v1/settings/test-chat", { method: "POST" });
-    status("status", `对话正常：${data.sample}`);
-  } catch (err) {
-    status("status", `对话失败：${err.message}`, true);
-  }
-}
-
-async function testEmbed() {
-  status("status", "测试 embedding 中…（首次调用需加载模型，可能要几十秒）");
-  try {
-    const data = await api("/api/v1/settings/test-embedding", { method: "POST" });
-    status("status", `Embedding 正常：${data.dim} 维`);
-  } catch (err) {
-    status("status", `Embedding 失败：${err.message}`, true);
-  }
-}
-
-async function main() {
-  $("save").addEventListener("click", () => {
-    save().catch((err) => status("status", `保存失败：${err.message}`, true));
-  });
-
-  $("save-key").addEventListener("click", async () => {
-    const key = $("api-key").value.trim();
-    if (!key) {
-      status("key-status", "请输入 Key", true);
+  const temp = $("#p-temp").value.trim();
+  const max = $("#p-max").value.trim();
+  const topp = $("#p-topp").value.trim();
+  const timeout = $("#p-timeout").value.trim();
+  if (temp) provider.params.temperature = Number(temp);
+  if (max) provider.params.max_tokens = Number(max);
+  if (topp) provider.params.top_p = Number(topp);
+  if (timeout) provider.params.timeout = Number(timeout);
+  const extra = $("#p-extra").value.trim();
+  if (extra) {
+    try {
+      provider.params.extra_body = JSON.parse(extra);
+    } catch (err) {
+      providerStatus("自定义请求体不是合法 JSON", true);
       return;
     }
-    try {
-      const data = await save({ api_key: key }, "key-status");
-      $("api-key").value = "";
-      $("api-key-state").textContent = data.api_key.configured
-        ? `已配置（${data.api_key.hint}）`
-        : "未配置";
-      status("key-status", "Key 已写入 .env");
-    } catch (err) {
-      status("key-status", `保存失败：${err.message}`, true);
+  }
+  if (kind === "embedding" && $("#p-dim").value.trim()) {
+    provider.dim = Number($("#p-dim").value.trim());
+  }
+
+  if (type !== "fake" && !provider.model) {
+    providerStatus("请填写模型名称", true);
+    return;
+  }
+
+  const next = state.providers.filter((item) => item.id !== id);
+  if (!editingId) {
+    if (state.providers.some((item) => item.id === id)) {
+      providerStatus("已存在同 ID 的提供商", true);
+      return;
     }
-  });
-
-  $("test-chat").addEventListener("click", testChat);
-  $("test-embed").addEventListener("click", testEmbed);
-  $("embed-model").addEventListener("change", syncEmbedDim);
-
-  $("primary-model").addEventListener("change", () => {
-    const spec = parseValue($("primary-model").value);
-    $("primary-base").value = spec && spec.base_url ? spec.base_url : modelBaseFor(spec);
-  });
-  $("fallback-model").addEventListener("change", () => {
-    const spec = parseValue($("fallback-model").value);
-    $("fallback-base").value = spec && spec.base_url ? spec.base_url : modelBaseFor(spec);
-  });
-
-  $("token-save").addEventListener("click", () => {
-    const value = $("token-input").value.trim();
-    if (!value) return;
-    localStorage.setItem(TOKEN_KEY, value);
-    $("token-dialog").close();
-    location.reload();
-  });
-
-  await load();
+  }
+  next.push(provider);
+  const payload = { providers: next };
+  const key = $("#p-key").value.trim();
+  if (key) payload.provider_keys = { [id]: key };
+  try {
+    providerStatus("保存中…");
+    await patch(payload);
+    $("#provider-dialog").close();
+    status("已保存提供商");
+  } catch (err) {
+    providerStatus(`保存失败：${err.message}`, true);
+  }
 }
 
-main();
+async function removeProvider(provider) {
+  if (!confirm(`删除「${provider.name || provider.id}」？该模型的 Key 会留在 .env 里，不会自动清除。`)) return;
+  try {
+    await patch({ providers: state.providers.filter((item) => item.id !== provider.id) });
+    status("已删除提供商");
+  } catch (err) {
+    status(`删除失败：${err.message}`, true);
+  }
+}
+
+async function testProvider(provider, button) {
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "测试中…";
+  try {
+    const path = provider.kind === "embedding" ? "/test-embedding" : "/test-chat";
+    const result = await api(`/api/v1/settings${path}`, {
+      method: "POST",
+      body: JSON.stringify({ provider_id: provider.id }),
+    });
+    status(
+      provider.kind === "embedding"
+        ? `测试通过：${provider.name || provider.id}，维度 ${result.dim}`
+        : `测试通过：${provider.name || provider.id}，回复「${result.sample}」`,
+    );
+  } catch (err) {
+    status(`测试失败：${err.message}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
+async function testPrimary(kind) {
+  try {
+    const path = kind === "embedding" ? "/test-embedding" : "/test-chat";
+    const result = await api(`/api/v1/settings${path}`, { method: "POST", body: "{}" });
+    status(kind === "embedding" ? `嵌入连通，维度 ${result.dim}` : `对话连通，回复「${result.sample}」`);
+  } catch (err) {
+    status(`测试失败：${err.message}`, true);
+  }
+}
+
+async function patch(payload) {
+  const cfg = await api("/api/v1/settings", { method: "PATCH", body: JSON.stringify(payload) });
+  state.providers = cfg.providers || [];
+  state.roles = cfg.roles || state.roles;
+  renderProviders();
+  renderRoles();
+  fillSettings(cfg);
+  return cfg;
+}
+
+/* ---------- 角色与普通设置 ---------- */
+
+async function saveSettings() {
+  const fallbacks = [...document.querySelectorAll("#role-fallbacks input:checked")].map((el) => el.value);
+  const payload = {
+    roles: {
+      chat_primary: $("#role-primary").value || null,
+      chat_fallbacks: fallbacks,
+      embedding: $("#role-embedding").value || null,
+    },
+    proactive: {
+      trigger: $("#proactive-trigger").value,
+      limit: Number($("#proactive-limit").value) || 1,
+    },
+    trash: { retention_days: Number($("#trash-days").value) || 0 },
+    ui: { confirm_delete: $("#confirm-delete-pref").checked },
+  };
+  try {
+    status("保存中…");
+    await patch(payload);
+    status("已保存");
+  } catch (err) {
+    status(`保存失败：${err.message}`, true);
+  }
+}
+
+/* ---------- Token ---------- */
+
+function openTokenDialog() {
+  $("#token-input").value = token();
+  if (!$("#token-dialog").open) $("#token-dialog").showModal();
+}
+
+function saveTokenFromDialog() {
+  const value = $("#token-input").value.trim();
+  if (!value) return;
+  saveToken(value);
+  $("#token-dialog").close();
+  load();
+}
+
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[ch]);
+}
+
+/* ---------- 绑定 ---------- */
+
+window.addEventListener("DOMContentLoaded", () => {
+  $("#add-provider").addEventListener("click", () => openDialog(null));
+  $("#save").addEventListener("click", saveSettings);
+  $("#test-chat").addEventListener("click", () => testPrimary("chat"));
+  $("#test-embed").addEventListener("click", () => testPrimary("embedding"));
+  $("#p-kind").addEventListener("change", syncDialogFields);
+  $("#p-type").addEventListener("change", syncDialogFields);
+  $("#p-model").addEventListener("change", () => {
+    if ($("#p-kind").value !== "embedding") return;
+    const match = state.catalog.embedding.find((item) => item.model === $("#p-model").value);
+    if (match && match.dim) $("#p-dim").value = match.dim;
+  });
+  $("#p-save").addEventListener("click", saveProvider);
+  $("#p-cancel").addEventListener("click", () => $("#provider-dialog").close());
+  $("#p-test").addEventListener("click", () => {
+    const id = ($("#p-id").value || "").trim();
+    if (!id) {
+      providerStatus("先填 ID 才能测试（保存后也可测试）", true);
+      return;
+    }
+    const provider = {
+      id,
+      kind: $("#p-kind").value,
+      name: $("#p-name").value || id,
+      type: $("#p-type").value,
+    };
+    testProvider(provider, $("#p-test"));
+  });
+  $("#token-save").addEventListener("click", saveTokenFromDialog);
+  load();
+});

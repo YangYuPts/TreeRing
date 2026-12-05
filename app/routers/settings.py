@@ -1,18 +1,29 @@
-"""模型与管道设置：界面填写 → 写库/.env → 热重建 provider，无需重启。"""
+"""模型与管道设置：界面填写 → 写库/.env → 热重建 provider，无需重启。
+
+v2 结构（参考 AstrBot 的服务提供商页）：
+- `providers`：用户可增删改的模型服务列表（对话/嵌入），每条带类型、地址、模型、参数；
+- `roles`：主对话、备用对话（可多级）、嵌入；
+- 每个 provider 的 Key 单独写 `.env` 的 `TREERING_KEY_<ID>`，接口只回显末四位。
+"""
 
 from __future__ import annotations
 
-import copy
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from ai.bundle import build_bundle
+from ai.bundle import build_bundle, build_provider
 from app.auth import require_token
 from app.errors import api_error
 from app.models_catalog import catalog
-from app.settings_store import PROVIDERS, TRIGGERS
+from app.settings_store import (
+    TYPE_LABELS,
+    ConfigStore,
+    normalize_provider,
+    provider_key_env,
+)
 
 router = APIRouter(
     prefix="/api/v1/settings",
@@ -21,14 +32,28 @@ router = APIRouter(
 )
 
 
-class ModelSpec(BaseModel):
-    provider: Literal["fake", "deepseek", "ollama", "openai_compat"]
-    model: str = Field(default="", max_length=200)
+class ProviderIn(BaseModel):
+    id: str = Field(
+        min_length=1,
+        max_length=32,
+        pattern=r"^[a-z0-9][a-z0-9_-]*$",
+        description="小写字母/数字/-/_，最长 32",
+    )
+    kind: Literal["chat", "embedding"] = "chat"
+    type: Literal["fake", "deepseek", "ollama", "openai_compat"]
+    name: str = Field(default="", max_length=60)
     base_url: str = Field(default="", max_length=500)
+    model: str = Field(default="", max_length=200)
+    enabled: bool = True
+    dim: int | None = Field(default=None, ge=8, le=16384)
+    note: str = Field(default="", max_length=200)
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
-class EmbeddingSpec(ModelSpec):
-    dim: int = Field(default=4096, ge=8, le=16384)
+class RolesIn(BaseModel):
+    chat_primary: str | None = None
+    chat_fallbacks: list[str] = Field(default_factory=list)
+    embedding: str | None = None
 
 
 class ProactiveSpec(BaseModel):
@@ -45,42 +70,38 @@ class UiSpec(BaseModel):
 
 
 class SettingsPatch(BaseModel):
-    primary: ModelSpec | None = None
-    fallback: ModelSpec | None = None
-    embedding: EmbeddingSpec | None = None
+    providers: list[ProviderIn] | None = None
+    roles: RolesIn | None = None
     proactive: ProactiveSpec | None = None
     trash: TrashSpec | None = None
     ui: UiSpec | None = None
+    provider_keys: dict[str, str] | None = None
     api_key: str | None = Field(default=None, max_length=500)
 
 
-def _validate(cfg: dict) -> None:
-    for name, required in (("primary", True), ("fallback", False)):
-        spec = cfg.get(name)
-        if spec is None:
-            if required:
-                raise ValueError("主对话模型不能为空")
-            continue
-        if spec.get("provider") not in PROVIDERS:
-            raise ValueError(f"{name}: 未知 provider {spec.get('provider')!r}")
-        if spec.get("provider") != "fake" and not spec.get("model", "").strip():
-            raise ValueError(f"{name}: 请选择具体模型")
-        base = spec.get("base_url") or ""
-        if base and not base.startswith(("http://", "https://")):
-            raise ValueError(f"{name}: base_url 需要 http(s) 前缀")
-    emb = cfg.get("embedding")
-    if emb is not None:
-        if emb.get("provider") not in PROVIDERS:
-            raise ValueError("embedding: 未知 provider")
-        if emb.get("provider") != "fake" and not emb.get("model", "").strip():
-            raise ValueError("embedding: 请选择具体模型")
-    proactive = cfg.get("proactive") or {}
-    if proactive.get("trigger") not in TRIGGERS:
-        raise ValueError("proactive: 未知触发策略")
+class TestRequest(BaseModel):
+    provider_id: str | None = None
 
 
-def _view(store, cfg: dict) -> dict:
-    return {**cfg, "api_key": store.api_key_status()}
+def _view(store: ConfigStore, cfg: dict) -> dict:
+    providers = []
+    for provider in cfg["providers"]:
+        item = dict(provider)
+        item["key"] = store.key_status(provider["id"])
+        item["type_label"] = TYPE_LABELS.get(provider["type"], provider["type"])
+        providers.append(item)
+    return {
+        "providers": providers,
+        "roles": cfg["roles"],
+        "primary": cfg["primary"],
+        "fallback": cfg["fallback"],
+        "embedding": cfg["embedding"],
+        "proactive": cfg["proactive"],
+        "trash": cfg["trash"],
+        "ui": cfg["ui"],
+        "api_key": store.api_key_status(),
+        "types": [{"type": key, "label": label} for key, label in TYPE_LABELS.items()],
+    }
 
 
 @router.get("")
@@ -92,52 +113,95 @@ def read_settings(request: Request) -> dict:
 @router.get("/models")
 async def read_models(request: Request) -> dict:
     store = request.app.state.store
-    return await catalog(store.effective(), store.api_key(), request.app.state.settings)
+    return await catalog(store.effective(), store, request.app.state.settings)
 
 
 @router.patch("")
 async def update_settings(body: SettingsPatch, request: Request) -> dict:
-    store = request.app.state.store
+    store: ConfigStore = request.app.state.store
     settings = request.app.state.settings
     changes = body.model_dump(exclude_unset=True)
     old = store.effective()
-
-    merged = copy.deepcopy(old)
-    for key, value in changes.items():
-        if key != "api_key":
-            merged[key] = value
     try:
-        _validate(merged)
         cfg = store.patch(changes)
-        bundle = build_bundle(cfg, store.api_key(), settings)
+    except ValueError as exc:
+        raise api_error(400, "invalid_settings", str(exc)) from exc
+    try:
+        bundle = build_bundle(cfg, store, settings)
     except ValueError as exc:
         raise api_error(400, "invalid_settings", str(exc)) from exc
 
-    db = request.app.state.db
     request.app.state.bundle = bundle
     request.app.state.worker.set_provider(bundle)
-    if cfg["embedding"]["dim"] != old["embedding"]["dim"]:
-        # 维度变了：vec 表是缓存（P7），直接重建；旧向量需后续 reembed_all 补齐
-        db.ensure_vec(cfg["embedding"]["dim"])
+    db = request.app.state.db
+    old_dim = old["embedding"].get("dim")
+    new_dim = cfg["embedding"].get("dim")
+    if new_dim and new_dim != old_dim:
+        # 维度变了：vec 表是缓存（P7），直接重建；旧向量需跑 reembed_all 补齐
+        db.ensure_vec(int(new_dim))
     return _view(store, cfg)
 
 
+def _provider_for_test(request: Request, provider_id: str) -> tuple[dict, Any]:
+    store: ConfigStore = request.app.state.store
+    cfg = store.effective()
+    spec = next((p for p in cfg["providers"] if p["id"] == provider_id), None)
+    if spec is None:
+        raise api_error(404, "provider_not_found", f"没有这个提供商：{provider_id}")
+    try:
+        instance = build_provider(spec, store.key_for(provider_id), request.app.state.settings)
+    except ValueError as exc:
+        raise api_error(400, "invalid_settings", str(exc)) from exc
+    return spec, instance
+
+
 @router.post("/test-chat")
-async def test_chat(request: Request) -> dict:
-    bundle = request.app.state.bundle
+async def test_chat(request: Request, body: TestRequest | None = None) -> dict:
     messages: list[dict] = [{"role": "user", "content": "请只回复两个字：你好"}]
     try:
-        sample = await bundle.complete(messages, step="test")
+        if body and body.provider_id:
+            spec, instance = _provider_for_test(request, body.provider_id)
+            if spec["kind"] != "chat":
+                raise api_error(400, "invalid_settings", "该提供商不是对话类型")
+            sample = await instance.complete(messages, step="test")
+            label = spec["id"]
+        else:
+            bundle = request.app.state.bundle
+            sample = await bundle.complete(messages, step="test")
+            label = bundle.primary_label
     except Exception as exc:  # noqa: BLE001 - 任何失败都要回显给设置页
+        if isinstance(exc, StarletteHTTPException):
+            raise
         raise api_error(502, "chat_unavailable", f"{type(exc).__name__}: {exc}") from exc
-    return {"ok": True, "sample": sample[:200]}
+    return {"ok": True, "sample": sample[:200], "model": label}
 
 
 @router.post("/test-embedding")
-async def test_embedding(request: Request) -> dict:
-    bundle = request.app.state.bundle
+async def test_embedding(request: Request, body: TestRequest | None = None) -> dict:
     try:
-        vector = await bundle.embed("TreeRing 向量连通性测试")
+        if body and body.provider_id:
+            spec, instance = _provider_for_test(request, body.provider_id)
+            if spec["kind"] != "embedding":
+                raise api_error(400, "invalid_settings", "该提供商不是嵌入类型")
+            vector = await instance.embed("TreeRing 向量连通性测试")
+            label = spec["id"]
+        else:
+            bundle = request.app.state.bundle
+            vector = await bundle.embed("TreeRing 向量连通性测试")
+            label = None
     except Exception as exc:  # noqa: BLE001
+        if isinstance(exc, StarletteHTTPException):
+            raise
         raise api_error(502, "embedding_unavailable", f"{type(exc).__name__}: {exc}") from exc
-    return {"ok": True, "dim": len(vector)}
+    return {"ok": True, "dim": len(vector), "model": label}
+
+
+@router.get("/env-name")
+def embedding_env_name(provider_id: str) -> dict:
+    """给前端展示：该 provider 的 Key 写进哪个环境变量。"""
+    return {"env": provider_key_env(provider_id)}
+
+
+def _normalize_preview(provider: dict) -> dict:
+    """给测试页用的预览：清洗后的 provider（不落库）。"""
+    return normalize_provider(provider)
