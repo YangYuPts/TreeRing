@@ -253,6 +253,22 @@ async function saveEdit() {
   }
 }
 
+async function deleteEditing() {
+  if (!editing) return;
+  const ok = window.confirm(
+    `删除「${editing.title}」？\n原始记录会保留，但这条经历不再出现在时间线里。`
+  );
+  if (!ok) return;
+  try {
+    await api(`/api/v1/events/${editing.id}`, { method: "DELETE" });
+    $("editor").close();
+    setStatus("已删除这条经历");
+    await loadTimeline();
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
 let followupSession = null;
 
 async function maybeFollowup(entryId) {
@@ -329,6 +345,7 @@ function init() {
   $("submit").addEventListener("click", submitEntry);
   $("refresh").addEventListener("click", loadTimeline);
   $("edit-cancel").addEventListener("click", () => $("editor").close());
+  $("edit-delete").addEventListener("click", deleteEditing);
   $("edit-save").addEventListener("click", saveEdit);
   $("content").addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") submitEntry();

@@ -138,7 +138,7 @@ uv run python scripts/reembed_all.py     # 全量重算向量（切换 embedding
 
 ## 记录后追问
 
-提交一条记录后，后端会判断信息缺口，AI 只问一个最关键的问题；回答落库为新 entry 继续抽事件，问满 3 个、你明确拒绝或连续两次短答就停下。
+提交一条记录后，后端会判断信息缺口，AI 只问一个最关键的问题（按「时间 → 地点 → 人物 → 原因 → 结果」的顺序，引用你原话里的片段）；回答落库为新 entry 继续抽事件，问满 3 个、你明确拒绝或连续两次短答就停下。
 
 ```bash
 # 拿到 entry_id 后开启追问（重复调用会复用未关闭的会话）
@@ -157,3 +157,5 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" 
 时间线条目的 `chapters` 字段给出它所属的时期与主题，`GET /api/v1/chapters` 可按 `kind=period|theme` 浏览。
 
 > 追问回答能补全原事件时会自动合并：只填空字段，AI 改动留 revision 快照；纯粹补充说明的新事件会折叠（`status='merged'`），时间线不会重复。
+>
+> 删除：在时间线里点开一条经历，点「删除这条经历」即可（`DELETE /api/v1/events/{id}`，软删除，原始记录仍保留在数据库里但不再展示）。

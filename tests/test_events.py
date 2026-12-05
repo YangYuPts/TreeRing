@@ -50,3 +50,24 @@ def test_event_context(client):
     assert response.status_code == 200
     payload = response.json()
     assert payload["event"]["id"] == event["id"]
+
+
+def test_delete_event_removes_it_from_timeline(client):
+    event = _first_event(client)
+    response = client.delete(f"/api/v1/events/{event['id']}", headers=HEADERS)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "deleted"
+
+    # 详情 404、时间线里消失、章节计数不再包含它、关键词也搜不到
+    assert client.get(
+        f"/api/v1/events/{event['id']}", headers=HEADERS
+    ).status_code == 404
+    timeline = client.get("/api/v1/timeline", headers=HEADERS).json()["items"]
+    assert event["id"] not in {item["event_id"] for item in timeline}
+    chapters = client.get("/api/v1/chapters", headers=HEADERS).json()["chapters"]
+    assert all(chapter["event_count"] == 0 for chapter in chapters)
+
+    # 再次删除应当 404
+    assert client.delete(
+        f"/api/v1/events/{event['id']}", headers=HEADERS
+    ).status_code == 404

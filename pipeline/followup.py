@@ -1,9 +1,12 @@
 """记录后追问引擎（PROJECT.md §7）。
 
 事件抽取完成后：
-1. 规则标记信息缺口（时间/地点/原因/实体/篇幅）；
-2. AI 决定是否追问、问什么、什么时候停；
-3. 一次只问一个，回答进入 entries 并走同一条抽取管道。
+1. 规则层找出信息缺口（时间 > 地点 > 人物 > 原因 > 结果/感受）；
+2. AI 只问**一个**最该补的问题，问题必须引用用户原话、指向缺口；
+3. 回答进入 entries 走同一条抽取管道，回答后由下一轮决策接着问或收尾。
+
+原则：一次一问、每问都基于最新回答，不问空泛的感受/意义类问题，
+不拿其他记录当提问素材（避免「AI 扯到别处」）。
 """
 
 from __future__ import annotations
@@ -18,8 +21,18 @@ log = logging.getLogger(__name__)
 MAX_QUESTIONS = 3
 SHORT_ANSWER = 6
 DECLINE_WORDS = ("算了", "不想聊", "不想说", "以后再说", "别问了", "不说了", "没意思")
-
+TARGETS = {"time", "place", "person", "cause", "impact"}
 JSON_ONLY = "只输出 JSON，不要解释、不要 Markdown 代码块。"
+
+# 缺口 → 给模型的说明（按优先级排序，越靠前越重要）
+GAP_HINTS = {
+    "time": "时间：具体是哪一年、哪个季节或哪一天",
+    "place": "地点：具体是哪里（哪家医院、哪座城市、哪个地方）",
+    "person": "人物：当时有谁在场、和你是什么关系",
+    "cause": "原因：为什么会发生这件事",
+    "impact": "结果或感受：这件事后来怎样、对你有什么影响",
+}
+CAUSE_WORDS = ("住院", "生病", "去世", "结婚", "离婚", "辞职", "吵架")
 
 
 def loads(raw: str) -> dict | None:
@@ -48,6 +61,19 @@ def should_stop(answer: str) -> str | None:
     return None
 
 
+def _event_view(conn: sqlite3.Connection, row) -> dict:
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "description": row["description"],
+        "start_time": row["start_time"],
+        "time_precision": row["time_precision"],
+        "time_raw": row["time_raw"],
+        "location": row["location"],
+        "entities": _entity_names(conn, row["id"]),
+    }
+
+
 def load_events(conn: sqlite3.Connection, entry_id: str) -> list[dict]:
     rows = conn.execute(
         "SELECT e.* FROM events e JOIN event_entries ee ON ee.event_id = e.id"
@@ -55,21 +81,21 @@ def load_events(conn: sqlite3.Connection, entry_id: str) -> list[dict]:
         " ORDER BY e.start_time",
         (entry_id,),
     ).fetchall()
-    events: list[dict] = []
-    for row in rows:
-        events.append(
-            {
-                "id": row["id"],
-                "title": row["title"],
-                "description": row["description"],
-                "start_time": row["start_time"],
-                "time_precision": row["time_precision"],
-                "time_raw": row["time_raw"],
-                "location": row["location"],
-                "entities": _entity_names(conn, row["id"]),
-            }
-        )
-    return events
+    return [_event_view(conn, row) for row in rows]
+
+
+def load_events_by_ids(
+    conn: sqlite3.Connection, event_ids: list[str]
+) -> list[dict]:
+    if not event_ids:
+        return []
+    placeholders = ",".join("?" for _ in event_ids)
+    rows = conn.execute(
+        f"SELECT * FROM events WHERE id IN ({placeholders})"
+        " AND status NOT IN ('deleted', 'merged') ORDER BY start_time",
+        event_ids,
+    ).fetchall()
+    return [_event_view(conn, row) for row in rows]
 
 
 def recent_events(
@@ -107,31 +133,34 @@ def _entity_names(conn: sqlite3.Connection, event_id: str) -> list[str]:
     return [row["name"] for row in rows]
 
 
-def gaps(events: list[dict]) -> list[str]:
-    """规则层：标记明显的信息缺口，作为 AI 决策的提示。"""
-    found: list[str] = []
-    if not events:
-        return ["no_events"]
-    text = " ".join(str(event.get("title") or "") for event in events)
-    if any(
-        not event.get("start_time")
-        or event.get("time_precision") in (None, "unknown", "year", "month")
-        for event in events
-    ):
-        found.append("time_imprecise")
-    if any(
-        not event.get("location") and any(
-            word in str(event.get("title") or "") + str(event.get("description") or "")
-            for word in ("医院", "住院", "旅行", "搬家", "学校", "公司")
-        )
-        for event in events
-    ):
-        found.append("place_missing")
-    if len(text) < 40:
-        found.append("too_short")
-    if not any(event.get("entities") for event in events):
-        found.append("no_entities")
-    return found
+def missing_fields(events: list[dict]) -> list[dict]:
+    """规则层：按事件列出缺什么（time/place/person/cause 顺序即优先级）。"""
+    items: list[dict] = []
+    for event in events:
+        text = f"{event.get('title') or ''} {event.get('description') or ''}"
+        missing: list[str] = []
+        if event.get("time_precision") in (None, "unknown", "year", "month"):
+            missing.append("time")
+        if not event.get("location"):
+            missing.append("place")
+        if not event.get("entities"):
+            missing.append("person")
+        if any(word in text for word in CAUSE_WORDS) and "cause" not in missing:
+            missing.append("cause")
+        if missing:
+            items.append({"title": event.get("title"), "missing": missing})
+    return items
+
+
+def _missing_text(events: list[dict]) -> str:
+    items = missing_fields(events)
+    if not items:
+        return "没有明显缺口，信息比较完整。"
+    lines = []
+    for item in items:
+        labels = [GAP_HINTS[field].split("：")[0] for field in item["missing"]]
+        lines.append(f"- 《{str(item['title'])[:24]}》：缺 {'、'.join(labels)}")
+    return "\n".join(lines)
 
 
 def _events_payload(events: list[dict]) -> str:
@@ -152,27 +181,49 @@ def _events_payload(events: list[dict]) -> str:
     )
 
 
+def _clean_question(item: Any) -> dict | None:
+    if isinstance(item, dict):
+        text = str(item.get("text") or "").strip()
+        target = str(item.get("target") or "detail")[:20]
+    elif isinstance(item, str):
+        text, target = item.strip(), "detail"
+    else:
+        return None
+    if not text:
+        return None
+    if target not in TARGETS:
+        target = "detail"
+    return {"text": text[:200], "target": target}
+
+
 async def assess(
     provider: Any,
     entry_text: str,
     events: list[dict],
-    recent: list[dict],
+    recent: list[dict],  # 保留参数以兼容调用方；绝不作为提问素材
 ) -> dict:
-    """AI 决策：是否追问、问什么。调用失败时安全地返回不追问。"""
-    flags = gaps(events)
+    """AI 决策：是否追问、问哪一个（一次只问一个）。失败时安全地不追问。"""
     prompt = (
-        "你是「人生记录」的追问助手。用户刚记录了一条经历，系统抽取出以下事件：\n"
+        "你是「人生记录」的追问助手。用户刚写下一条经历：\n"
+        f"{entry_text[:500]}\n\n"
+        "系统从中抽取出的事件：\n"
         f"{_events_payload(events)}\n\n"
-        f"最近的相关记录：\n{_events_payload(recent)}\n\n"
-        f"规则标记：{', '.join(flags) or '无'}\n"
+        "这条经历还缺的信息（按优先级从高到低）：\n"
+        f"{_missing_text(events)}\n\n"
         "规则：\n"
-        "- 信息已经足够（时间、地点、原因、人物都清楚）时不要追问。\n"
-        "- 最多问 3 个问题，按重要性排序；问题必须具体、能引用本条内容，一次只问一个。\n"
-        "- 不要问「能多说点吗」这类空问题，不要编造事实。\n"
-        "- 如果用户明显已经不想继续，或信息已足够，continue 设为 false。\n"
+        "1. 一次只问一个问题，只问上面缺口里最靠前的一项：时间 → 地点 → 人物 → 原因 → 结果/感受。\n"
+        "2. 问题必须具体，并尽量引用用户原话里的片段。例如：\n"
+        "   - 时间：「'去年冬天'大概能具体到哪个月吗？」\n"
+        "   - 地点：「是哪家医院？在哪个城市？」\n"
+        "   - 人物：「当时医院里是谁在陪你？」\n"
+        "   - 原因：「当时是因为什么住院的？」\n"
+        "3. 事件里已经能读出的信息不要再问。\n"
+        "4. 不要问「能多说点吗」「这件事对你有什么意义」这类空泛问题，"
+        "不要提及其他记录，不要编造事实。\n"
+        "5. 如果时间、地点、人物、原因都已经清楚，continue 设为 false。\n"
         '输出 JSON：{"continue": bool, "reason": str, '
-        '"questions": [{"text": str, "target": "time|place|cause|person|impact|feeling"}], '
-        f'"closing": str|null}}。{JSON_ONLY}"'
+        '"question": {"text": str, "target": "time|place|person|cause|impact"}|null, '
+        f'"closing": str|null}}。{JSON_ONLY}'
     )
     raw = await provider.complete(
         [
@@ -184,35 +235,65 @@ async def assess(
     data = loads(raw)
     if data is None:
         log.info("追问决策解析失败，跳过")
-        return {"continue": False, "reason": "parse_error", "questions": [], "closing": None}
-    questions = []
-    for item in data.get("questions") or []:
-        if isinstance(item, dict) and str(item.get("text") or "").strip():
-            questions.append(
-                {
-                    "text": str(item["text"]).strip()[:200],
-                    "target": str(item.get("target") or "detail")[:20],
-                }
-            )
-        elif isinstance(item, str) and item.strip():
-            questions.append({"text": item.strip()[:200], "target": "detail"})
+        return {
+            "continue": False,
+            "reason": "parse_error",
+            "questions": [],
+            "question": None,
+            "closing": None,
+        }
+
+    question = _clean_question(data.get("question"))
+    if question is None:
+        raw_questions = data.get("questions") or []
+        for item in raw_questions:
+            question = _clean_question(item)
+            if question is not None:
+                break
+
+    # 有缺口时提问；没有任何缺口或模型说停，就不打扰
+    if question is None or not data.get("continue"):
+        return {
+            "continue": False,
+            "reason": str(data.get("reason") or "")[:300],
+            "questions": [],
+            "question": None,
+            "closing": data.get("closing") or None,
+        }
     return {
-        "continue": bool(data.get("continue")),
+        "continue": True,
         "reason": str(data.get("reason") or "")[:300],
-        "questions": questions[:MAX_QUESTIONS],
+        "questions": [question],
+        "question": question,
         "closing": data.get("closing") or None,
     }
 
 
-async def next_question(provider: Any, asked: list[dict], answer: str) -> dict:
-    """根据用户最新回答决定下一个问题或收尾。"""
+async def next_question(
+    provider: Any,
+    events: list[dict],
+    asked: list[dict],
+    answers: list[str],
+    answer: str,
+) -> dict:
+    """基于最新回答，决定下一个具体问题或收尾。"""
+    transcript = "\n".join(
+        f"问：{item.get('text')}\n答：{answers[index] if index < len(answers) else '（未答）'}"
+        for index, item in enumerate(asked)
+    )
     prompt = (
-        "你在继续一段关于人生经历的追问。\n"
-        f"已经问过：{json.dumps(asked, ensure_ascii=False)}\n"
+        "你在继续一段关于人生经历的追问，目标是补全下面这条经历。\n"
+        "经历与已有事件：\n"
+        f"{_events_payload(events)}\n\n"
+        "仍然缺的信息（按优先级）：\n"
+        f"{_missing_text(events)}\n\n"
+        f"之前的问答：\n{transcript or '（还没有）'}\n\n"
         f"用户最新回答：{answer}\n\n"
-        "判断：用户是否还想继续聊？回答是否已经足够？\n"
-        "- 用户明显拒绝、转移话题或连续敷衍时，continue=false，并给一句收尾。\n"
-        "- 需要继续时，只问一个问题，要具体、能接住上面的回答。\n"
+        "规则：\n"
+        "1. 如果这次回答补上了刚才问的那项、还有别的缺口，就接着问下一个缺口"
+        "（时间 → 地点 → 人物 → 原因 → 结果/感受）；问题要具体，能接住回答。\n"
+        "2. 不要重复问过的问题，不要问已经能从回答里读出的信息。\n"
+        "3. 用户敷衍、明确拒绝或表示不想继续，continue 设为 false，并给一句温和的收尾。\n"
         '输出 JSON：{"continue": bool, "question": {"text": str, "target": str}|null, '
         f'"closing": str|null}}。{JSON_ONLY}'
     )
@@ -224,18 +305,9 @@ async def next_question(provider: Any, asked: list[dict], answer: str) -> dict:
         step="followup_next",
     )
     data = loads(raw) or {}
-    question = data.get("question")
-    if not isinstance(question, dict) or not str(question.get("text") or "").strip():
-        question = None
+    question = _clean_question(data.get("question"))
     return {
         "continue": bool(data.get("continue")) and question is not None,
-        "question": (
-            {
-                "text": str(question["text"]).strip()[:200],
-                "target": str(question.get("target") or "detail")[:20],
-            }
-            if question
-            else None
-        ),
+        "question": question,
         "closing": data.get("closing") or None,
     }

@@ -170,3 +170,20 @@ def event_context(event_id: str, request: Request) -> dict:
         "previous": _event_dict(previous) if previous else None,
         "next": _event_dict(following) if following else None,
     }
+
+
+@router.delete("/{event_id}")
+def delete_event(event_id: str, request: Request) -> dict:
+    """软删除事件：从时间线、章节、语义检索里消失，原始记录仍保留。"""
+    db = request.app.state.db
+    _fetch_event(db, event_id)
+    now = now_iso()
+    db.conn.execute(
+        "UPDATE events SET status = 'deleted', updated_at = ? WHERE id = ?",
+        (now, event_id),
+    )
+    db.conn.execute("DELETE FROM event_chapters WHERE event_id = ?", (event_id,))
+    if db.vector_enabled:
+        db.conn.execute("DELETE FROM vec_events WHERE event_id = ?", (event_id,))
+    db.conn.commit()
+    return {"event_id": event_id, "status": "deleted"}

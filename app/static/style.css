@@ -212,3 +212,5 @@ button.ghost:hover { color: var(--ink); }
 }
 .chapter.theme { border-color: #7c9a92; color: #4f6f66; }
 .chapters { margin-top: 4px; }
+
+.danger { color: var(--danger); border-color: var(--danger); }

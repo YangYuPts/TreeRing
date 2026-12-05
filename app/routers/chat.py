@@ -65,6 +65,16 @@ def _load_session(db, session_id: str):
     return row
 
 
+def _session_answers(db, session_id: str) -> list[str]:
+    """本会话里已经回答过的内容（不含刚刚这条，调用时它已入库）。"""
+    rows = db.conn.execute(
+        "SELECT content FROM entries WHERE session_id = ?"
+        " ORDER BY created_at, rowid",
+        (session_id,),
+    ).fetchall()
+    return [row["content"] for row in rows][:-1]
+
+
 @router.post("/start")
 async def start(payload: ChatStart, request: Request) -> dict:
     db = request.app.state.db
@@ -157,9 +167,13 @@ async def message(payload: ChatMessage, request: Request) -> dict:
     if asked < len(questions):
         question = questions[asked]
     else:
+        events = followup.load_events_by_ids(
+            db.conn, json.loads(row["event_ids"] or "[]")
+        )
+        answers = _session_answers(db, row["id"])
         try:
             decision = await followup.next_question(
-                worker.provider, questions[:asked], answer
+                worker.provider, events, questions[:asked], answers, answer
             )
         except Exception:  # noqa: BLE001 - 模型不可用时不再追加问题
             decision = {"continue": False, "question": None, "closing": None}

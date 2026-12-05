@@ -56,11 +56,11 @@ class FakeProvider:
             return json.dumps(
                 {
                     "continue": True,
-                    "reason": "时间与细节还可以更具体",
-                    "questions": [
-                        {"text": "这件事具体发生在哪一天？", "target": "time"},
-                        {"text": "当时还有谁在场？", "target": "person"},
-                    ],
+                    "reason": "具体时间还没说清楚",
+                    "question": {
+                        "text": "这件事具体发生在哪一天？",
+                        "target": "time",
+                    },
                     "closing": None,
                 },
                 ensure_ascii=False,
@@ -69,7 +69,10 @@ class FakeProvider:
             return json.dumps(
                 {
                     "continue": True,
-                    "question": {"text": "后来呢？", "target": "impact"},
+                    "question": {
+                        "text": "当时还有谁在场，和你是什么关系？",
+                        "target": "person",
+                    },
                     "closing": None,
                 },
                 ensure_ascii=False,

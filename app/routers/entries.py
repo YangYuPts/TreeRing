@@ -92,7 +92,10 @@ def get_entry(entry_id: str, request: Request) -> dict:
     event_ids = [
         r["event_id"]
         for r in db.conn.execute(
-            "SELECT event_id FROM event_entries WHERE entry_id = ?", (entry_id,)
+            "SELECT ee.event_id FROM event_entries ee JOIN events e"
+            " ON e.id = ee.event_id"
+            " WHERE ee.entry_id = ? AND e.status NOT IN ('deleted', 'merged')",
+            (entry_id,),
         ).fetchall()
     ]
     return {**_entry_dict(row), "event_ids": event_ids}
