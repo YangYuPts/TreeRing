@@ -52,6 +52,30 @@ class FakeProvider:
         step = kwargs.get("step", "extract")
         if step == "time_parse":
             return json.dumps(self._time_candidates(text), ensure_ascii=False)
+        if step == "followup":
+            return json.dumps(
+                {
+                    "continue": True,
+                    "reason": "时间与细节还可以更具体",
+                    "questions": [
+                        {"text": "这件事具体发生在哪一天？", "target": "time"},
+                        {"text": "当时还有谁在场？", "target": "person"},
+                    ],
+                    "closing": None,
+                },
+                ensure_ascii=False,
+            )
+        if step == "followup_next":
+            return json.dumps(
+                {
+                    "continue": True,
+                    "question": {"text": "后来呢？", "target": "impact"},
+                    "closing": None,
+                },
+                ensure_ascii=False,
+            )
+        if step == "links":
+            return json.dumps({"links": []}, ensure_ascii=False)
         return json.dumps({"events": self._events(text)}, ensure_ascii=False)
 
     @staticmethod

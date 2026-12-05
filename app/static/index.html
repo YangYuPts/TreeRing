@@ -79,6 +79,20 @@
     </form>
   </dialog>
 
+  <dialog id="followup" class="editor followup">
+    <div class="followup-body">
+      <h3>AI 想再问一句</h3>
+      <p id="followup-question" class="followup-q"></p>
+      <textarea id="followup-answer" rows="2"
+        placeholder="想到了就说；不想说就点「先不聊」"></textarea>
+      <p id="followup-note" class="hint" role="status"></p>
+      <div class="editor-actions">
+        <button id="followup-skip" type="button" class="ghost">先不聊</button>
+        <button id="followup-send" type="button" class="primary">回答</button>
+      </div>
+    </div>
+  </dialog>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

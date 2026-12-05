@@ -84,6 +84,18 @@ function render(items) {
       main.appendChild(chips);
     }
 
+    if (item.chapters && item.chapters.length) {
+      const chaps = document.createElement("div");
+      chaps.className = "chips chapters";
+      for (const chapter of item.chapters) {
+        const tag = document.createElement("span");
+        tag.className = "chapter " + chapter.kind;
+        tag.textContent = chapter.name;
+        chaps.appendChild(tag);
+      }
+      main.appendChild(chaps);
+    }
+
     li.appendChild(when);
     li.appendChild(main);
     li.addEventListener("click", () => openEditor(item.event_id));
@@ -176,6 +188,7 @@ async function submitEntry() {
     $("content").value = "";
     await waitForTask(accepted.task_id);
     await loadTimeline();
+    await maybeFollowup(accepted.entry_id);
   } catch (error) {
     setStatus(error.message, true);
   } finally {
@@ -240,6 +253,69 @@ async function saveEdit() {
   }
 }
 
+let followupSession = null;
+
+async function maybeFollowup(entryId) {
+  try {
+    const data = await api("/api/v1/chat/start", {
+      method: "POST",
+      body: JSON.stringify({ entry_id: entryId }),
+    });
+    if (data.status !== "open" || !data.question) return;
+    followupSession = data.session_id;
+    $("followup-question").textContent = data.question;
+    $("followup-answer").value = "";
+    $("followup-note").textContent = "";
+    $("followup-send").disabled = false;
+    $("followup-skip").disabled = false;
+    $("followup").showModal();
+  } catch (error) {
+    // 追问是增强能力，失败不打断记录流程
+  }
+}
+
+async function sendFollowup() {
+  const content = $("followup-answer").value.trim();
+  if (!content || !followupSession) return;
+  $("followup-send").disabled = true;
+  try {
+    const data = await api("/api/v1/chat/message", {
+      method: "POST",
+      body: JSON.stringify({ session_id: followupSession, content }),
+    });
+    $("followup-answer").value = "";
+    if (data.status === "open" && data.question) {
+      $("followup-question").textContent = data.question;
+      $("followup-send").disabled = false;
+    } else {
+      $("followup-question").textContent = data.closing || "好，先记到这里。";
+      $("followup-note").textContent = "这段已经补进时间线";
+      $("followup-send").disabled = true;
+      $("followup-skip").disabled = true;
+      setTimeout(() => $("followup").close(), 1600);
+    }
+    await loadTimeline();
+  } catch (error) {
+    $("followup-note").textContent = error.message;
+    $("followup-send").disabled = false;
+  }
+}
+
+async function skipFollowup() {
+  if (followupSession) {
+    try {
+      await api("/api/v1/chat/close", {
+        method: "POST",
+        body: JSON.stringify({ session_id: followupSession, reason: "user_skipped" }),
+      });
+    } catch (error) {
+      // 关闭失败也不影响
+    }
+  }
+  followupSession = null;
+  $("followup").close();
+}
+
 function init() {
   const saved = token();
   if (saved) $("token").value = saved;
@@ -261,6 +337,11 @@ function init() {
   $("search-clear").addEventListener("click", clearSearch);
   $("search-input").addEventListener("keydown", (event) => {
     if (event.key === "Enter") runSearch();
+  });
+  $("followup-send").addEventListener("click", sendFollowup);
+  $("followup-skip").addEventListener("click", skipFollowup);
+  $("followup-answer").addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") sendFollowup();
   });
 
   loadTimeline();

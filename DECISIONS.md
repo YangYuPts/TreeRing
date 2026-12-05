@@ -68,6 +68,11 @@
 | D039 | 2026-12-05 | 开发期 embedding 用本机 Ollama `qwen3-embedding:0.6b`（**1024 维**），替代目标 Qwen3-Embedding-8B（4096 维）；维度由 `EMBED_DIM` / `app_settings.embedding.dim` 决定，变更时自动重建 vec 表（P7），上线目标模型时跑 `reembed_all` | 8B 需约 8GB 显存独显，开发机 5060 Laptop 8GB 同时跑对话与向量会挤；0.6B 对中文短文本足够阶段一验证，且完全本地、无 GPU 争抢 | 本次讨论 |
 | D040 | 2026-12-05 | 检索走两条路：`POST /api/v1/search/semantic`（向量 KNN，`scope`=both/entries/events，距离用 cosine）与 `POST /api/v1/search/keyword`（LIKE 兜底，转义 `%`/`_`）；向量表统一声明 `distance_metric=cosine`，维度或度量不匹配自动丢弃重建（P7） | embedding 输出未归一化，L2 会偏向长文本；关键词兜底在向量缺失（模型未启动/未重算）时仍可用 | 本次实现 |
 | D041 | 2026-12-05 | 抽取步骤 3 与事件抽取合并为一次调用：事件对象内带 `entities[{name, entity_type, role}]`，Worker 按 `(name, entity_type)` 去重写入 `entities` 并关联 `event_entities`；别名与跨事件消歧暂不做 | 少一次模型往返、少一次 JSON 解析；精确同名 + 实体类型合并足够阶段一，误合并风险低 | 本次实现 |
+| D042 | 2026-12-05 | **`events` 是唯一存储单位**；`entries` 是其原始来源，「故事」是基于事件与章节的**阅读视图**，不是存储单元（`story_views` 仅作叙事缓存，可重建） | 用户定稿：故事是阅读单位不是存储单位，底层仍以事件为唯一基本单位。叙事打磨不改事实，事实仍落在 events | 本次讨论 |
+| D043 | 2026-12-05 | 新增 `chapters`（`kind`=period/theme）与 `event_chapters`：事件可同时归属时期章节与主题章节；时期由开始时间与精度推导（年/季），主题由实体类型启发式映射，后续可人工调整 | 用户要求「时期 + 主题」两种章节都做：时期让时间线成形，主题让「家庭/健康/职业」这类线索可浏览 | 本次讨论 |
+| D044 | 2026-12-05 | 追问引擎 = **记录后追问**：抽取完成后规则标记信息缺口，再由 AI 决策 `continue/questions/closing`；**一次只问一个问题**，问满 3 个或用户明确不想聊/连续短答即停止，写入 `followup_sessions.stop_reason` | 用户要求 AI 判断信息是否齐全、用户是否还想聊，而不是固定追问；必须有明确停止判据，不能靠猜语气无限追问 | 本次讨论 |
+| D045 | 2026-12-05 | 叙事打磨**只改表达**（语序/结构/标点/去重/口语转书面），禁止新增事实；打磨稿存 `story_views.narrative`，默认展示；用户原话永久保存在 `entries`，界面默认隐藏、可展开对照 | 用户要求 AI 只优化语言、保留原话但默认隐藏；事实字段（时间/地点/人物）只能来自用户原话 | 本次讨论 |
+| D046 | 2026-12-05 | 跨故事关联由 AI **提议** `timeline_links`（`caused/precedes/part_of/contrast/related` + `evidence` + `confidence`），状态 `proposed`，用户确认后才 `confirmed`；`rejected` 保留防止重复提议 | 用户希望 AI 思考故事之间的因果与关联，但不能替用户断言「因为…所以…」 | 本次讨论 |
 
 ---
 

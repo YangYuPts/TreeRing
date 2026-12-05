@@ -1,0 +1,214 @@
+"""记录后追问：/api/v1/chat/start | message | close（PROJECT.md §5.2、§7）。"""
+
+from __future__ import annotations
+
+import json
+
+from fastapi import APIRouter, Depends, Request
+
+from app.auth import require_token
+from app.errors import api_error
+from app.ids import uuid7
+from app.schemas.chat import ChatClose, ChatMessage, ChatStart
+from app.timeutil import now_iso
+from pipeline import followup
+
+router = APIRouter(
+    prefix="/api/v1/chat", tags=["chat"], dependencies=[Depends(require_token)]
+)
+
+MAX_QUESTIONS = 3  # 单次会话最多追问 3 轮，避免打扰
+SHORT_ANSWER = 6
+
+
+def _row_to_view(row) -> dict:
+    questions = json.loads(row["questions"] or "[]")
+    asked = int(row["asked_count"] or 0)
+    current = questions[asked] if asked < len(questions) else None
+    return {
+        "session_id": row["id"],
+        "status": row["status"],
+        "question": current["text"] if current else None,
+        "questions": questions[asked:],
+        "context_event_ids": json.loads(row["event_ids"] or "[]"),
+        "stop_reason": row["stop_reason"],
+        "closing": None,
+    }
+
+
+def _closed_view(session_id: str | None, closing: str | None) -> dict:
+    return {
+        "session_id": session_id,
+        "status": "closed",
+        "question": None,
+        "questions": [],
+        "context_event_ids": [],
+        "closing": closing,
+    }
+
+
+def _load_entry(db, entry_id: str):
+    row = db.conn.execute(
+        "SELECT * FROM entries WHERE id = ? AND deleted_at IS NULL", (entry_id,)
+    ).fetchone()
+    if row is None:
+        raise api_error(404, "not_found", "记录不存在")
+    return row
+
+
+def _load_session(db, session_id: str):
+    row = db.conn.execute(
+        "SELECT * FROM followup_sessions WHERE id = ?", (session_id,)
+    ).fetchone()
+    if row is None:
+        raise api_error(404, "not_found", "会话不存在")
+    return row
+
+
+@router.post("/start")
+async def start(payload: ChatStart, request: Request) -> dict:
+    db = request.app.state.db
+    worker = request.app.state.worker
+    entry = _load_entry(db, payload.entry_id)
+
+    row = db.conn.execute(
+        "SELECT * FROM followup_sessions WHERE entry_id = ? AND status = 'open'"
+        " ORDER BY created_at DESC LIMIT 1",
+        (payload.entry_id,),
+    ).fetchone()
+    if row is not None:
+        return _row_to_view(row)
+
+    events = followup.load_events(db.conn, payload.entry_id)
+    recent = followup.recent_events(db.conn, {event["id"] for event in events})
+    decision = await followup.assess(
+        worker.provider, entry["content"], events, recent
+    )
+    if not decision.get("continue") or not decision.get("questions"):
+        return _closed_view(
+            None, decision.get("closing") or "这条记录已经比较完整了，先记在这里。"
+        )
+
+    now = now_iso()
+    session_id = uuid7()
+    db.conn.execute(
+        "INSERT INTO followup_sessions (id, entry_id, event_ids, questions,"
+        " asked_count, short_answers, status, stop_reason, created_at, updated_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (
+            session_id,
+            entry["id"],
+            json.dumps([event["id"] for event in events]),
+            json.dumps(decision["questions"], ensure_ascii=False),
+            0,
+            0,
+            "open",
+            None,
+            now,
+            now,
+        ),
+    )
+    db.conn.commit()
+    row = _load_session(db, session_id)
+    view = _row_to_view(row)
+    view["closing"] = None
+    return view
+
+
+@router.post("/message")
+async def message(payload: ChatMessage, request: Request) -> dict:
+    db = request.app.state.db
+    worker = request.app.state.worker
+    row = _load_session(db, payload.session_id)
+    if row["status"] != "open":
+        raise api_error(409, "session_closed", "这个追问会话已经结束")
+
+    answer = payload.content.strip()
+    questions = json.loads(row["questions"] or "[]")
+    asked = int(row["asked_count"] or 0)
+    short_answers = int(row["short_answers"] or 0)
+
+    stop_reason = followup.should_stop(answer)
+    if stop_reason:
+        _close(db, row["id"], stop_reason)
+        return _closed_view(row["id"], "好，这段先记着，以后想补充随时告诉我。")
+
+    now = now_iso()
+    entry_id = uuid7()
+    db.conn.execute(
+        "INSERT INTO entries (id, content, created_at, source_channel, session_id,"
+        " device_id, metadata, deleted_at) VALUES (?,?,?,?,?,?,?,NULL)",
+        (entry_id, answer, now, "web", row["id"], None, None),
+    )
+    db.conn.commit()
+    task_id = worker.enqueue(entry_id)
+
+    asked += 1
+    short_answers = short_answers + 1 if len(answer) < SHORT_ANSWER else 0
+    closing = "好，先记到这里；有新的细节随时再聊。"
+
+    if short_answers >= 2:
+        _close(db, row["id"], "short_answers")
+        return {**_closed_view(row["id"], closing), "reply_to": entry_id}
+    if asked >= MAX_QUESTIONS:
+        _close(db, row["id"], "max_questions")
+        return {**_closed_view(row["id"], closing), "reply_to": entry_id}
+
+    if asked < len(questions):
+        question = questions[asked]
+    else:
+        try:
+            decision = await followup.next_question(
+                worker.provider, questions[:asked], answer
+            )
+        except Exception:  # noqa: BLE001 - 模型不可用时不再追加问题
+            decision = {"continue": False, "question": None, "closing": None}
+        if not decision.get("continue") or not decision.get("question"):
+            _close(db, row["id"], "ai_closed")
+            return {
+                **_closed_view(row["id"], decision.get("closing") or closing),
+                "reply_to": entry_id,
+            }
+        question = decision["question"]
+        questions.append(question)
+
+    db.conn.execute(
+        "UPDATE followup_sessions SET questions = ?, asked_count = ?,"
+        " short_answers = ?, updated_at = ? WHERE id = ?",
+        (
+            json.dumps(questions, ensure_ascii=False),
+            asked,
+            short_answers,
+            now,
+            row["id"],
+        ),
+    )
+    db.conn.commit()
+    return {
+        "session_id": row["id"],
+        "status": "open",
+        "question": question["text"],
+        "questions": questions[asked:],
+        "context_event_ids": json.loads(row["event_ids"] or "[]"),
+        "reply_to": entry_id,
+        "task_id": task_id,
+        "closing": None,
+    }
+
+
+@router.post("/close")
+async def close(payload: ChatClose, request: Request) -> dict:
+    db = request.app.state.db
+    row = _load_session(db, payload.session_id)
+    if row["status"] == "open":
+        _close(db, row["id"], payload.reason or "user_closed")
+    return _closed_view(row["id"], None)
+
+
+def _close(db, session_id: str, reason: str) -> None:
+    db.conn.execute(
+        "UPDATE followup_sessions SET status = 'closed', stop_reason = ?,"
+        " updated_at = ? WHERE id = ?",
+        (reason, now_iso(), session_id),
+    )
+    db.conn.commit()

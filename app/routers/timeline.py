@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from app import chapters
 from app.auth import require_token
 from app.errors import api_error
 from app.timeutil import to_utc_iso
@@ -43,7 +44,7 @@ def _decode_cursor(cursor: str) -> tuple[str, str]:
         raise api_error(400, "invalid_cursor", "cursor 无效") from exc
 
 
-def _item(row) -> dict:
+def _item(row, chapter_map: dict[str, list[dict]]) -> dict:
     names = row["entity_names"]
     description = row["description"] or ""
     return {
@@ -53,6 +54,7 @@ def _item(row) -> dict:
         "time_precision": row["time_precision"],
         "summary": description[:80],
         "entity_names": names.split(",") if names else [],
+        "chapters": chapter_map.get(row["event_id"], []),
     }
 
 
@@ -83,7 +85,13 @@ def timeline(
         if has_more and rows
         else None
     )
-    return {"items": [_item(row) for row in rows], "next_cursor": next_cursor}
+    chapter_map = chapters.for_events(
+        db.conn, [row["event_id"] for row in rows]
+    )
+    return {
+        "items": [_item(row, chapter_map) for row in rows],
+        "next_cursor": next_cursor,
+    }
 
 
 @router.get("/range")
@@ -106,4 +114,7 @@ def timeline_range(
         " ORDER BY e.start_time ASC, e.id ASC LIMIT ?",
         (start_iso, end_iso, limit),
     ).fetchall()
-    return {"items": [_item(row) for row in rows]}
+    chapter_map = chapters.for_events(
+        db.conn, [row["event_id"] for row in rows]
+    )
+    return {"items": [_item(row, chapter_map) for row in rows]}

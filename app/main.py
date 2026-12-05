@@ -18,7 +18,17 @@ from pipeline.worker import PipelineWorker
 
 from . import __version__, errors
 from .config import Settings
-from .routers import entries, events, health, meta, search, tasks, timeline
+from .routers import (
+    chapters,
+    chat,
+    entries,
+    events,
+    health,
+    meta,
+    search,
+    tasks,
+    timeline,
+)
 from .routers import settings as settings_api
 
 if TYPE_CHECKING:
@@ -63,6 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         entries.router,
         events.router,
         timeline.router,
+        chapters.router,
+        chat.router,
         search.router,
         tasks.router,
     ):

@@ -135,3 +135,25 @@ uv run python scripts/reembed_all.py     # 全量重算向量（切换 embedding
 ## 许可
 
 [AGPL-3.0](LICENSE)。如果你修改后以网络服务的形式提供给别人使用，需要公开修改后的源码。
+
+## 记录后追问
+
+提交一条记录后，后端会判断信息缺口，AI 只问一个最关键的问题；回答落库为新 entry 继续抽事件，问满 3 个、你明确拒绝或连续两次短答就停下。
+
+```bash
+# 拿到 entry_id 后开启追问（重复调用会复用未关闭的会话）
+curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
+  -d '{"entry_id":"<entry_id>"}' http://127.0.0.1:8000/api/v1/chat/start
+
+curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
+  -d '{"session_id":"<session_id>","content":"在市中心医院，十二月二十号左右"}' \
+  http://127.0.0.1:8000/api/v1/chat/message
+
+curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
+  -d '{"session_id":"<session_id>","reason":"user_skipped"}' \
+  http://127.0.0.1:8000/api/v1/chat/close
+```
+
+时间线条目的 `chapters` 字段给出它所属的时期与主题，`GET /api/v1/chapters` 可按 `kind=period|theme` 浏览。
+
+> 目前追问的回答会作为新记录独立抽取成事件，尚未自动合并回原事件字段——这是下一步。

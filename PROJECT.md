@@ -157,6 +157,8 @@ lifelog/
 - `entries` 只追加，永不修改（P3）。
 - `events` 可由 AI 创建、用户修正，保留修正历史。
 - 时间字段采用双轨：`start_time`（精确时间戳）+ `time_precision`（精确度）+ `time_raw`（原文时间表述）。
+- **`events` 是唯一存储单位**，`entries` 是其原始来源；「故事」只是基于事件与章节的**阅读视图**，不存储新的事实（`story_views` 仅作叙事缓存，可随时重建）。
+- 「章节」分两种：`period`（时期，如「2024 年冬」）与 `theme`（主题，如「家庭」「健康」「职业」），事件可同时归属两者。
 - 所有表使用全局唯一 ID（UUID v7，按时间有序，利于索引）。
 - 向量表视为可丢弃缓存（P7）。
 
@@ -251,13 +253,17 @@ CREATE TABLE timeline_links (
     id            TEXT PRIMARY KEY,
     from_event_id TEXT NOT NULL REFERENCES events(id),
     to_event_id   TEXT NOT NULL REFERENCES events(id),
-    relation_type TEXT NOT NULL,             -- 'causal' | 'sequential' | 'thematic' | 'contradicts'
+    relation_type TEXT NOT NULL,             -- 'caused' | 'precedes' | 'part_of' | 'contrast' | 'related'
     description   TEXT,
+    evidence      TEXT,                      -- 支撑该关系的原话片段（可追溯）
     confidence    REAL,
+    status        TEXT NOT NULL DEFAULT 'proposed',  -- 'proposed' | 'confirmed' | 'rejected'
+    created_by    TEXT NOT NULL DEFAULT 'ai',        -- 'ai' | 'user'
     created_at    TEXT NOT NULL
 );
 CREATE INDEX idx_links_from ON timeline_links(from_event_id);
 CREATE INDEX idx_links_to ON timeline_links(to_event_id);
+CREATE INDEX idx_links_status ON timeline_links(status);
 ```
 
 #### topics — 话题图谱（主动提问引擎用）
@@ -287,6 +293,64 @@ CREATE TABLE topic_probes (
 CREATE INDEX idx_probes_topic ON topic_probes(topic_id);
 ```
 
+#### chapters — 章节（时期 + 主题）
+```sql
+CREATE TABLE chapters (
+    id            TEXT PRIMARY KEY,
+    kind          TEXT NOT NULL,             -- 'period' | 'theme'
+    name          TEXT NOT NULL,             -- '2024 年冬' | '家庭' | '健康'
+    parent_id     TEXT REFERENCES chapters(id),
+    time_start    TEXT,                      -- 时期章节的起止
+    time_end      TEXT,
+    summary       TEXT,
+    coverage_score REAL DEFAULT 0,           -- 0-1，章节覆盖度估算
+    status        TEXT NOT NULL DEFAULT 'active',  -- 'active' | 'archived'
+    created_at    TEXT NOT NULL
+);
+CREATE INDEX idx_chapters_kind ON chapters(kind);
+```
+
+#### event_chapters — 事件与章节的归属
+```sql
+CREATE TABLE event_chapters (
+    event_id      TEXT NOT NULL REFERENCES events(id),
+    chapter_id    TEXT NOT NULL REFERENCES chapters(id),
+    role          TEXT NOT NULL DEFAULT 'member',   -- 'period' | 'theme'
+    PRIMARY KEY (event_id, chapter_id)
+);
+CREATE INDEX idx_event_chapters_chapter ON event_chapters(chapter_id);
+```
+
+#### story_views — 阅读视图缓存（可丢弃）
+```sql
+-- 故事 = 事件集合的阅读视图；不是事实来源，清空后可从事件重建（P7 精神）
+CREATE TABLE story_views (
+    id            TEXT PRIMARY KEY,          -- 由事件集合推导的稳定 ID
+    chapter_id    TEXT REFERENCES chapters(id),
+    event_ids     TEXT NOT NULL,             -- JSON 数组
+    title         TEXT,
+    narrative     TEXT,                      -- AI 打磨后的叙事（仅优化表达，不增事实）
+    fingerprint   TEXT NOT NULL UNIQUE,      -- 事件集合 + 内容的指纹
+    created_at    TEXT NOT NULL
+);
+```
+
+#### followup_sessions — 追问会话
+```sql
+CREATE TABLE followup_sessions (
+    id            TEXT PRIMARY KEY,
+    entry_id      TEXT NOT NULL REFERENCES entries(id),
+    event_ids     TEXT,                      -- JSON，本次追问围绕的事件
+    questions     TEXT NOT NULL,             -- JSON 数组 [{text, target}]
+    asked_count   INTEGER NOT NULL DEFAULT 0,
+    status        TEXT NOT NULL DEFAULT 'open',   -- 'open' | 'closed' | 'dismissed'
+    stop_reason   TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX idx_followups_entry ON followup_sessions(entry_id);
+```
+
 #### vec_entries / vec_events — 向量虚拟表（sqlite-vec）
 ```sql
 -- 通过 sqlite-vec 扩展创建；维度为配置项，不硬编码
@@ -304,10 +368,12 @@ CREATE VIRTUAL TABLE vec_events USING vec0(
 ### 4.3 实体关系图（文字版）
 
 ```
-entries ──< event_entries >── events ──< event_entities >── entities
-                                 │
-                                 ├──< event_revisions
-                                 └──< timeline_links >── events
+chapters(period/theme) ──< event_chapters >── events ──< event_entities >── entities
+                                               ├──< event_revisions
+                                               └──< timeline_links >── events
+events ──< event_entries >── entries
+events ──> story_views（阅读视图缓存，可丢弃）
+followup_sessions ── entries
 entries ──< vec_entries
 events  ──< vec_events
 topics  ──< topic_probes >── entries
@@ -384,26 +450,47 @@ topics  ──< topic_probes >── entries
       "start_time": "2025-12-01T00:00:00+08:00",
       "time_precision": "month",
       "summary": "每日下班探视",
-      "entity_names": ["母亲"]
+      "entity_names": ["母亲"],
+      "chapters": [
+        { "kind": "period", "name": "2025 年冬" },
+        { "kind": "theme", "name": "家庭" }
+      ]
     }
   ],
   "next_cursor": "cursor_xxx"
 }
 ```
 
-#### 对话交互（chat）
+#### 对话交互（chat）——记录后追问
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/chat/message` | 发送对话消息，返回 AI 回复（同步，非抽取管道） |
-| POST | `/chat/start` | 开启新会话，返回 AI 首个提问 |
+| POST | `/chat/start` | 传入 `entry_id`，基于该条记录的信息缺口生成追问；无缺口则直接收尾 |
+| POST | `/chat/message` | 回答当前问题（`{session_id, content}`）：内容写入 `entries` 并走抽取管道，返回下一问或收尾 |
+| POST | `/chat/close` | 关闭会话（`{session_id, reason?}`），记录停止原因 |
 
-**POST /chat/start 响应**
+**POST /chat/start 请求体**
+```json
+{ "entry_id": "uuid" }
+```
+**响应**
 ```json
 {
-  "session_id": "sess_xxx",
-  "question": "你之前提到大学时想过转专业，后来是什么让你留下来的？",
-  "topic_id": "topic_xxx",
-  "context_event_ids": ["evt_a", "evt_b"]
+  "session_id": "uuid",
+  "status": "open",
+  "question": "是哪家医院？",
+  "questions": [{ "text": "是哪家医院？", "target": "place" }],
+  "context_event_ids": ["evt_a"]
+}
+```
+无缺口、用户表示不想继续或已达上限时：`status="closed"`、`question=null`，并带一句 `closing` 收尾。
+
+**POST /chat/message 响应**
+```json
+{
+  "session_id": "uuid",
+  "status": "open",
+  "question": "那阵子工作上受影响吗？",
+  "reply_to": "entry_id"
 }
 ```
 
@@ -596,50 +683,67 @@ def get_provider(config) -> AIProvider:
 
 ---
 
-## 7. 主动提问引擎
+## 7. 记录后追问引擎
 
-### 7.1 触发方式
-用户可自定义使用场景，引擎不硬编码触发时机。提供可配置策略：
+### 7.1 触发：记录之后，而不是定时打扰
+用户提交一条记录、抽取完成后，引擎检查该记录形成的事件是否有**信息缺口**，由 AI 决定是否追问、问什么、以及是否该停。
 
-| 策略 | 说明 |
-|---|---|
-| `on_open` | 用户打开软件时推荐话题（默认） |
-| `daily` | 每日一次轻量提醒 |
-| `weekly` | 每周回顾提醒 |
-| `off` | 关闭主动提问，仅被动响应 |
+不设「每天几点问你」的定时打扰；`/settings.proactive_trigger` 仅控制「打开软件时是否有待追问提醒」，默认 `on_open`。
 
-配置存于 `/api/v1/settings`。
+### 7.2 缺口判定（规则先筛，AI 再决定）
+规则标记以下缺口（便宜、确定性）：
 
-### 7.2 话题选择算法
+- 时间精度低于 `day`，或 `start_time` 为空、`time_raw` 模糊（「去年冬天」）；
+- 缺少地点，且事件涉及医院 / 旅行 / 搬家 / 学校等场景；
+- 只有结果没有原因（生病、失业、分手、搬家等事件缺少原因）；
+- 没有关联任何实体（人物 / 地点）；
+- 事件文本过短（< 40 字）或只有一句话。
 
+### 7.3 AI 决策
+一次调用，输入：新记录原文、本次事件、最近 N 条记录摘要、当前会话已问过的问题、用户最近一条回答。输出 JSON：
+
+```json
+{
+  "continue": true,
+  "reason": "时间只到月份，且未记录原因",
+  "questions": [
+    { "text": "是哪家医院？", "target": "place" },
+    { "text": "那阵子工作上受影响吗？", "target": "impact" }
+  ],
+  "closing": null
+}
 ```
-候选话题 = 所有 topics 中 status != 'paused' 的项
-对每个候选打分：
-  score = w1 * (1 - coverage_score)        # 覆盖度越低越优先
-        + w2 * recency_weight(last_probed)  # 久未触碰加分
-        + w3 * continuity_weight(recent_entries)  # 与近期话题延续性
-        + w4 * emotional_weight(recent_entries)   # 情感浓度
-取 top N，生成具体问题
-```
 
-- 权重可配置，MVP 先给合理默认值。
-- **关键约束**：生成的问题必须引用具体旧记录（`context_event_ids` 非空），否则退化为随机搭讪。若某话题无任何旧记录可引用，问题为“开放式引入”，且优先级降低。
+- **一次只问一个问题**：`questions` 是有序队列，回答一个再问下一个。
+- **必须能引用具体内容**：问题要基于本条记录或最近记录，不能是随机搭讪。
+- **停止判据（任一命中即 `continue=false`）**：
+  - 用户明确表示不想聊（「算了」「不想说」「以后再说」「别问了」）；
+  - 用户连续两次回答短于 6 个汉字、或连续两次跳过；
+  - 已问满 3 个问题；
+  - 缺口已被回答补齐。
+- 停止时给一句收尾（`closing`），写入 `stop_reason`；该 `entry_id` 进入冷却，不再自动追问。
 
-### 7.3 问题生成
-- 输入：选中话题 + 相关旧事件摘要 + 近期对话上下文
-- LLM 生成一个**具体、带上下文、可追问**的问题。
-- 一次只推一个话题（参考 memoir “每次只聊一个主题”原则）。
-- 问题写入 `topic_probes`，防止短期内重复。
+### 7.4 会话与数据流
+- 每次 `/chat/start` 为一条 `entry_id` 建会话，存 `followup_sessions`（问题队列、已问次数、状态）。
+- `/chat/message`：回答写入 `entries`（`session_id` = 追问会话 ID，`source_channel` = 来源端），异步进入抽取管道；同步返回下一个问题或收尾。
+- 回答中的新信息进入事件（补全 `start_time/time_precision/location` 或新增事件），并更新 `topic_probes.answered`（若来自话题会话）。
+- **不重复走话题选择**：会话内追问只围绕当前上下文。
 
-**MVP 阶段的问题模板库（与假 AI 策略配合）**
-- 维护 30–50 条初始问题模板，分话题、带上下文槽位。
-- MVP 阶段优先用“模板 + 变量填充”而非 LLM 零样本生成，保证前两周提问质量。
-- 模板存于 `pipeline/templates/`，跑顺后再逐步引入 LLM 自由生成。
+### 7.5 叙事打磨（AI 只改表达）
+- 打磨对象是「故事」这一阅读视图的叙事，不是事实字段。
+- 允许：语序调整、结构分段、标点修正、重复删减、口语转书面。
+- 禁止：新增事实、推断未说出的细节、改变时间 / 地点 / 人物。
+- 默认展示打磨稿；用户原话始终保存在 `entries`，界面**默认隐藏**、可一键展开对照。
+- 打磨稿存 `story_views.narrative`（缓存），事实仍来自 `events`。
 
-### 7.4 对话状态管理
-- 每次 `/chat/start` 创建 `session_id`。
-- 会话内 AI 可追问，追问不重复走话题选择，而是基于当前会话上下文。
-- 会话结束后，该会话产生的 entries 进入抽取管道，同时更新 `topic_probes.answered`。
+### 7.6 跨故事关联（提议，不自动确认）
+- 定期或在用户点「看看关联」时，AI 对比近期故事的事件与实体，提议 `timeline_links`：
+  - `caused`（因果）、`precedes`（先后）、`part_of`（从属）、`contrast`（对照）、`related`（主题相关）；
+  - 每条带 `evidence`（引用原话）与 `confidence`，状态为 `proposed`。
+- 用户在前端确认后才变 `confirmed`；`rejected` 的提议保留，避免重复提议。
+
+### 7.7 话题库（后置）
+- 30–50 条话题模板（`pipeline/templates/`）保留为「主动开场」能力，用于阶段二的 `/topics/suggestions`，与记录后追问并存，不混用。
 
 ---
 
@@ -789,13 +893,13 @@ services:
 
 **目标**：用固定问题脚本替代真 LLM，把“对话 → 存储 → 时间线展示 → 修正”全链路先跑通。锁定管道两端契约，避免 AI 不确定性掩盖 UI 与数据流 bug。
 
-- [ ] 项目骨架、Docker Compose、Caddy、认证中间件
-- [ ] 数据模型建表 + 迁移机制
-- [ ] `FakeProvider`（固定问题模板 + 固定抽取结果）
-- [ ] `POST /entries` + 异步 Worker + 假抽取管道
-- [ ] `GET /timeline`、`GET /events/{id}`、`PATCH /events/{id}` + revision 快照
-- [ ] 最简网页壳（对话 + 时间线），验证数据流
-- [ ] sqlite-vec 冒烟脚本 `scripts/smoke_vec.py`
+- [x] 项目骨架、认证中间件（Docker / Caddy 按 D030 延后到部署）
+- [x] 数据模型建表 + 迁移机制
+- [x] `FakeProvider`（固定问题模板 + 固定抽取结果）
+- [x] `POST /entries` + 异步 Worker + 假抽取管道
+- [x] `GET /timeline`、`GET /events/{id}`、`PATCH /events/{id}` + revision 快照
+- [x] 最简网页壳（对话 + 时间线），验证数据流
+- [x] sqlite-vec 冒烟脚本 `scripts/smoke_vec.py`
 
 **验收标准**：不接任何真实 LLM，能提交一段记录、看到时间线条目、手动修正标题与时间、修正历史可查。
 
@@ -803,25 +907,30 @@ services:
 
 **目标**：接入真实 LLM，后端管道可用，AstrBot 成为第一个真实消费者。
 
-- [ ] AI 提供商抽象层 + OpenAI 兼容实现
-- [ ] 抽取管道步骤 1–3（时间解析、事件抽取、实体链接）
-- [ ] Embedding 服务部署与接入（Qwen3-Embedding-8B GGUF Q4_K_M）
-- [ ] 管道步骤 5（向量化）+ `scripts/reembed_all.py`
-- [ ] `POST /search/semantic`（结果带上下文回放）
+- [x] AI 提供商抽象层 + OpenAI 兼容实现（DeepSeek / Ollama / Fake）
+- [x] 抽取管道步骤 1–3（时间解析、事件抽取、实体链接）
+- [x] Embedding 服务接入（开发期 Ollama qwen3-embedding:0.6b / 1024 维，8B 上线前再部署）
+- [x] 管道步骤 5（向量化）+ `scripts/reembed_all.py`
+- [x] `POST /search/semantic`（结果带上下文回放；上下文回放字段待补）
 - [ ] AstrBot 插件 MVP：随手记录 + 关键词/语义查询
-- [ ] 冒烟测试 + 基础 pytest + 录制样本回归测试
+- [x] 冒烟测试 + 基础 pytest（41 条）；录制样本回归待做
 
 **验收标准**：通过 AstrBot 在聊天窗口发一句话，时间线出现事件；能通过聊天查询“我上次提到 X 是什么时候”并得到带上下文的结果。
 
 ### 阶段二：主动提问与记忆增强
 
+- [x] 记录后追问引擎（缺口判定 + AI 决策 + 停止判据）
+- [x] 章节（时期 / 主题）+ 事件归属
+- [ ] 叙事打磨（`story_views`）
+- [ ] 跨故事关联的确认 / 拒绝 UI
+
 - [ ] 管道步骤 4、6（关系建立、话题状态更新）
 - [ ] 话题图谱初始化（参考 memoir 分类）
 - [ ] 问题模板库（30–50 条）+ 话题选择算法
-- [ ] `GET /topics/suggestions` + `/chat/start` + `/chat/message`
+- [x] `/chat/start` + `/chat/message`（记录后追问，见 §7）；`/topics/suggestions` 待做
 - [ ] AstrBot 插件：主动提问推送
 - [ ] 网页版：对话页 + 时间线页 + 检索页 + 设置页
-- [ ] `/settings` 端点与主动提问触发策略
+- [x] `/settings` 端点与主动提问触发策略
 
 **验收标准**：打开软件或通过 AstrBot 收到基于旧记录的具体提问；语义搜索返回带上下文的结果；触发策略可配置。
 

@@ -195,3 +195,20 @@ button.primary {
 .search .items { margin-top: 4px; }
 button.ghost { background: transparent; color: var(--muted); }
 button.ghost:hover { color: var(--ink); }
+
+/* --- 追问 --- */
+.followup { width: min(520px, 92vw); }
+.followup-body h3 { margin: 0 0 10px; font-size: 16px; }
+.followup-q { margin: 0 0 12px; font-size: 15px; line-height: 1.6; }
+.followup textarea { width: 100%; }
+#followup-note { min-height: 18px; margin: 8px 0 0; }
+.chapter {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.chapter.theme { border-color: #7c9a92; color: #4f6f66; }
+.chapters { margin-top: 4px; }

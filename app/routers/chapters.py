@@ -1,0 +1,83 @@
+"""章节浏览：/api/v1/chapters（时期 + 主题）。"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.auth import require_token
+from app.errors import api_error
+
+router = APIRouter(
+    prefix="/api/v1/chapters",
+    tags=["chapters"],
+    dependencies=[Depends(require_token)],
+)
+
+
+@router.get("")
+def list_chapters(
+    request: Request, kind: str | None = Query(default=None, pattern="^(period|theme)$")
+) -> dict:
+    db = request.app.state.db
+    sql = (
+        "SELECT c.*,"
+        " (SELECT COUNT(*) FROM event_chapters ec WHERE ec.chapter_id = c.id)"
+        " AS event_count FROM chapters c"
+    )
+    params: list = []
+    if kind:
+        sql += " WHERE c.kind = ?"
+        params.append(kind)
+    sql += " ORDER BY c.kind, c.time_start DESC"
+    rows = db.conn.execute(sql, params).fetchall()
+    return {
+        "chapters": [
+            {
+                "id": row["id"],
+                "kind": row["kind"],
+                "name": row["name"],
+                "time_start": row["time_start"],
+                "time_end": row["time_end"],
+                "coverage_score": row["coverage_score"],
+                "event_count": row["event_count"],
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.get("/{chapter_id}")
+def get_chapter(chapter_id: str, request: Request) -> dict:
+    db = request.app.state.db
+    row = db.conn.execute(
+        "SELECT * FROM chapters WHERE id = ?", (chapter_id,)
+    ).fetchone()
+    if row is None:
+        raise api_error(404, "not_found", "章节不存在")
+    events = db.conn.execute(
+        "SELECT e.id, e.title, e.description, e.start_time, e.time_precision,"
+        " e.status FROM events e JOIN event_chapters ec ON ec.event_id = e.id"
+        " WHERE ec.chapter_id = ? AND e.status != 'deleted'"
+        " ORDER BY e.start_time ASC",
+        (chapter_id,),
+    ).fetchall()
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "name": row["name"],
+        "time_start": row["time_start"],
+        "time_end": row["time_end"],
+        "summary": row["summary"],
+        "coverage_score": row["coverage_score"],
+        "events": [
+            {
+                "event_id": event["id"],
+                "title": event["title"],
+                "summary": event["description"],
+                "start_time": event["start_time"],
+                "time_precision": event["time_precision"],
+                "status": event["status"],
+            }
+            for event in events
+        ],
+    }
