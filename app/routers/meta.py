@@ -1,4 +1,4 @@
-"""系统元信息：版本与 AI/embedding 配置状态。"""
+"""系统元信息：版本与当前生效的 AI/embedding 配置。"""
 
 from __future__ import annotations
 
@@ -16,18 +16,21 @@ router = APIRouter(
 
 @router.get("/meta")
 def meta(request: Request) -> dict:
-    settings = request.app.state.settings
+    cfg = request.app.state.store.effective()
     db = request.app.state.db
+    primary = cfg.get("primary") or {}
+    embedding = cfg.get("embedding") or {}
     return {
         "name": "treering",
         "version": __version__,
         "ai": {
-            "provider": "fake" if settings.fake_ai else settings.ai_provider,
-            "model": settings.ai_model or None,
+            "provider": primary.get("provider"),
+            "model": primary.get("model") or None,
         },
         "embedding": {
-            "model": settings.embed_model,
-            "dim": settings.embed_dim,
+            "provider": embedding.get("provider"),
+            "model": embedding.get("model") or None,
+            "dim": embedding.get("dim"),
         },
         "vector_enabled": bool(getattr(db, "vector_enabled", False)),
     }

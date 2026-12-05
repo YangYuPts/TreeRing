@@ -11,13 +11,15 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from ai.provider import get_provider
+from ai.bundle import build_bundle
+from app.settings_store import ConfigStore
 from models.db import Database
 from pipeline.worker import PipelineWorker
 
 from . import __version__, errors
 from .config import Settings
 from .routers import entries, events, health, meta, tasks, timeline
+from .routers import settings as settings_api
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -35,11 +37,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         db = Database(settings.db_path, embed_dim=settings.embed_dim)
-        provider = get_provider(settings)
-        worker = PipelineWorker(db, provider)
+        store = ConfigStore(db, settings)
+        cfg = store.effective()
+        db.ensure_vec(cfg["embedding"]["dim"])
+        bundle = build_bundle(cfg, store.api_key(), settings)
+        worker = PipelineWorker(db, bundle)
         await worker.start()
         app.state.db = db
-        app.state.provider = provider
+        app.state.store = store
+        app.state.bundle = bundle
         app.state.worker = worker
         try:
             yield
@@ -50,8 +56,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="TreeRing", version=__version__, lifespan=lifespan)
     app.state.settings = settings
     errors.install(app)
-    for router in (health.router, meta.router, entries.router, events.router,
-                   timeline.router, tasks.router):
+    for router in (
+        health.router,
+        meta.router,
+        settings_api.router,
+        entries.router,
+        events.router,
+        timeline.router,
+        tasks.router,
+    ):
         app.include_router(router)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -59,6 +72,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/settings", include_in_schema=False)
+    def settings_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "settings.html")
 
     return app
 

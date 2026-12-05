@@ -62,6 +62,10 @@
 | D033 | 2026-12-04 | 数据库迁移用 **手写 SQL + `schema_version` 版本表**（`models/migrations/NNN_*.sql` 按序执行），不用 Alembic | 单机单库、表结构由文档确定，手写迁移轻量可控、无额外依赖；Alembic 的 autogenerate 对 SQLite 约束支持有限 | 本次讨论 |
 | D034 | 2026-12-04 | 阶段零**暂不交付** `Dockerfile` / `docker-compose.yml`，首次部署前再写；与 D030 一致 | 开发机无 Docker，提前写的文件没人验证；部署目标机已有 Docker，届时一次写好并实测即可 | 本次讨论 |
 | D035 | 2026-12-04 | 在 PROJECT.md §5.2 之外**补两个端点**：`GET /health`（与 `/healthz` 同义，文档写 `/health`）、`GET /api/v1/tasks/{task_id}`（202 返回的 task_id 需要可查询，文档只写了"返回 202 + 任务 ID"未给查询端点） | 文档要求 202 + task_id 但不查任务状态则前端无法知道何时抽取完成；探针惯例用 `/health`，容器里 `/healthz` 也保留 | 本次实现 |
+| D036 | 2026-12-05 | 模型设置存数据库 `app_settings` 表（JSON 覆盖层），优先级「DB > env > 默认值」；设置页 PATCH 后**热重建 ProviderBundle**，不重启进程 | 用户要求界面可自定义主/回退/embedding 模型；env 只作默认与兜底，界面改动即时生效，不必改配置文件再重启 | 本次讨论 |
+| D037 | 2026-12-05 | **API Key 只在设置页填写，写入服务器 `.env` 的 `AI_API_KEY`，绝不入库**；接口只回显「已配置 + 末四位」 | 数据库文件会被备份/拷走，密钥存库即明文风险；`.env` 已在 `.gitignore`，与 P 类隐私要求一致 | 本次讨论 |
+| D038 | 2026-12-05 | 回退模型**由用户在设置页自选**（可留空）；主模型异常（超时/HTTP 错误）时自动尝试回退 | 用户明确要求"给用户提供设置界面，让用户可以自己设置" | 本次讨论 |
+| D039 | 2026-12-05 | 开发期 embedding 用本机 Ollama `qwen3-embedding:0.6b`（**1024 维**），替代目标 Qwen3-Embedding-8B（4096 维）；维度由 `EMBED_DIM` / `app_settings.embedding.dim` 决定，变更时自动重建 vec 表（P7），上线目标模型时跑 `reembed_all` | 8B 需约 8GB 显存独显，开发机 5060 Laptop 8GB 同时跑对话与向量会挤；0.6B 对中文短文本足够阶段一验证，且完全本地、无 GPU 争抢 | 本次讨论 |
 
 ---
 
@@ -69,7 +73,7 @@
 
 | 编号 | 事项 | 阻塞什么 | 备注 |
 |---|---|---|---|
-| Q001 | Embedding 跑在哪台机器：本机 RTX 5060 Laptop（8GB, sm_120）或独立 3060 Ti Linux | 阶段一向量化步骤 | 5060 属 Blackwell，llama.cpp 需较新 CUDA 构建；8GB 装 4.68GB 权重可行但 batch 要小 |
+| Q001 | Embedding 跑在哪台机器：本机 RTX 5060 Laptop（8GB, sm_120）或独立 3060 Ti Linux | 阶段一向量化步骤 | 5060 属 Blackwell，llama.cpp 需较新 CUDA 构建；8GB 装 4.68GB 权重可行但 batch 要小。**开发期已先用本机 Ollama `qwen3-embedding:0.6b`（1024 维，见 D039），上线 8B 前再定机器** |
 | Q002 | 话题图谱初始树（童年/成长/事业/家庭/转折/感悟…） | 阶段二主动提问 | 需人工整理一份初始话题树 |
 | Q003 | 事件合并策略（相似度阈值 + 用户确认？） | `POST /events/{id}/merge` | v0.2 附录 2 |
 | Q004 | 多设备 token 管理是否 MVP 后立即做 | 认证层演进 | 当前单 token |
@@ -96,7 +100,7 @@
 | GPU | RTX 5060 Laptop，8151 MiB，驱动 621.47 | Blackwell / sm_120，跑 llama.cpp 需较新 CUDA 构建 |
 | DevEco Studio | `C:\Program Files\Huawei\DevEco Studio\bin` | ✅ 已装（阶段三鸿蒙用） |
 | Docker / WSL2 | **均未安装** | 见 D030（开发机不装） |
-| Ollama | **未安装**（PATH 中有残留目录但不存在） | 阶段一本地 LLM 可选 |
+| Ollama | **0.40.21** · `C:\\Users\\YangYu\\AppData\\Local\\Programs\\Ollama` | ✅ 已装并运行（`127.0.0.1:11434`）；已拉 `qwen3-embedding:0.6b`（639 MB，1024 维，见 D039） |
 
 ## 五、待办提醒（安装类）
 
@@ -104,7 +108,8 @@
 |---|---|---|
 | Docker Desktop | **决定不装**（见 D030） | 部署目标机已装 Docker；开发用 `uv run uvicorn` 原生跑，容器文件首次部署时补 |
 | 鸿蒙 SDK / 真机签名 | 待定 | DevEco 已装，SDK 是否下载完需在 IDE 内确认 |
-| Ollama 或云端 AI key | 未定 | 阶段一才需要，假 AI 阶段不阻塞 |
+| Ollama | ✅ 已装（2026-12-05） | 服务 `127.0.0.1:11434`；已拉 `qwen3-embedding:0.6b`（1024 维） |
+| DeepSeek API Key | **待填写** | 打开 `/settings` 页填入并保存，写入 `.env` 的 `AI_API_KEY`（见 D037） |
 
 ---
 
@@ -126,4 +131,4 @@
 - [ ] 决策被推翻 → 旧行加删除线 + 指向新编号，不删除历史
 - [ ] 新对话开场 → Harness 先读 `PROJECT.md` + 本文件（PROJECT.md §12.4 要求）
 
-*最后更新：2026-12-04*
+*最后更新：2026-12-05*

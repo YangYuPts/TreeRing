@@ -31,6 +31,7 @@ def settings(tmp_path) -> Settings:
         db_path=tmp_path / "test.db",
         embed_dim=8,
         log_level="WARNING",
+        env_file_path=tmp_path / ".env",
     )
 
 

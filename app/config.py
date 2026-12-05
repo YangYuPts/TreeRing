@@ -25,6 +25,8 @@ class Settings(BaseSettings):
 
     # --- 存储 ---
     db_path: Path = Path("./data/life.db")
+    # 设置页把用户在界面填写的密钥写回此文件（只写 AI_API_KEY，不写其它项）
+    env_file_path: Path = Path(".env")
 
     # --- AI（阶段零全部走 FakeProvider，不联网）---
     fake_ai: bool = True

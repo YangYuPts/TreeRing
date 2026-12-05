@@ -8,14 +8,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.ids import uuid7
 from app.timeutil import now_iso, to_utc_iso
 from pipeline.extractor import extract_events, parse_time
 
 if TYPE_CHECKING:
-    from ai.provider import AIProvider
     from models.db import Database
 
 log = logging.getLogger(__name__)
@@ -38,7 +37,7 @@ class PipelineWorker:
     def __init__(
         self,
         db: Database,
-        provider: AIProvider,
+        provider: Any,
         *,
         concurrency: int = 2,
     ) -> None:
@@ -48,6 +47,10 @@ class PipelineWorker:
         self.queue: asyncio.Queue[tuple[str, str]] = asyncio.Queue()
         self.tasks: dict[str, dict] = {}
         self._workers: list[asyncio.Task] = []
+
+    def set_provider(self, provider: Any) -> None:
+        """设置页保存后热切换 provider，无需重启进程。"""
+        self.provider = provider
 
     async def start(self) -> None:
         for index in range(self.concurrency):

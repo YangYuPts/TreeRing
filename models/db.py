@@ -55,5 +55,10 @@ class Database:
             )
             self.conn.commit()
 
+    def ensure_vec(self, dim: int) -> bool:
+        """按 embedding 维度建/重建 vec 缓存表（P7：维度变化即可丢弃重建）。"""
+        self.vector_enabled = vector.ensure_schema(self.conn, dim)
+        return self.vector_enabled
+
     def close(self) -> None:
         self.conn.close()

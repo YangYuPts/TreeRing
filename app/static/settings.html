@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>设置 · TreeRing</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="ring" aria-hidden="true"></span>
+      <h1>设置</h1>
+      <span class="tagline">模型与管道</span>
+    </div>
+    <div class="auth">
+      <a class="back-link" href="/">← 返回时间线</a>
+    </div>
+  </header>
+
+  <main class="settings-main">
+    <p id="need-token" class="notice" hidden>
+      还没有保存 AUTH_TOKEN。请先回时间线页填入 token，再回到这里。
+    </p>
+
+    <section class="card">
+      <h2>对话模型</h2>
+      <p class="hint">所有 AI 调用（时间解析、事件抽取、话题提问）都用这里的模型；主模型失败时自动尝试回退模型。</p>
+      <label class="field">主模型
+        <select id="primary-model"></select>
+      </label>
+      <label class="field">回退模型（可选）
+        <select id="fallback-model"></select>
+      </label>
+      <details class="advanced">
+        <summary>高级：自定义接口地址</summary>
+        <label class="field">主模型 Base URL
+          <input id="primary-base" type="text" placeholder="https://api.deepseek.com">
+        </label>
+        <label class="field">回退模型 Base URL
+          <input id="fallback-base" type="text" placeholder="留空则用该 provider 的默认地址">
+        </label>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>API Key</h2>
+      <p class="hint">云端模型（DeepSeek）需要 Key。保存时写入服务器本地 .env，不进数据库、不进 git。</p>
+      <label class="field">API Key
+        <input id="api-key" type="password" placeholder="sk-..." autocomplete="off">
+      </label>
+      <p class="hint" id="api-key-state">未配置</p>
+      <div class="actions">
+        <button id="save-key" type="button">保存 Key</button>
+        <span id="key-status" class="status" role="status"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Embedding 模型</h2>
+      <p class="hint">语义检索用的向量模型，走本机 Ollama（默认 127.0.0.1:11434）。</p>
+      <label class="field">Embedding 模型
+        <select id="embed-model"></select>
+      </label>
+      <label class="field">向量维度
+        <input id="embed-dim" type="number" min="8" max="16384">
+      </label>
+      <details class="advanced">
+        <summary>高级：Ollama 地址</summary>
+        <label class="field">Base URL
+          <input id="embed-base" type="text" placeholder="http://127.0.0.1:11434">
+        </label>
+      </details>
+      <p class="hint">维度必须与模型一致（qwen3-embedding:0.6b = 1024）。切换维度会重建向量缓存，当前阶段没有数据，无影响。</p>
+    </section>
+
+    <section class="card">
+      <h2>主动提问</h2>
+      <label class="field">触发策略
+        <select id="proactive-trigger">
+          <option value="on_open">打开页面时</option>
+          <option value="daily">每天一次</option>
+          <option value="weekly">每周一次</option>
+          <option value="off">关闭</option>
+        </select>
+      </label>
+      <label class="field">每轮最多提问条数
+        <input id="proactive-limit" type="number" min="1" max="5">
+      </label>
+    </section>
+
+    <div class="actions">
+      <button id="save" type="button" class="primary">保存设置</button>
+      <button id="test-chat" type="button">测试对话</button>
+      <button id="test-embed" type="button">测试 Embedding</button>
+      <span id="status" class="status" role="status"></span>
+    </div>
+  </main>
+
+  <dialog id="token-dialog" class="editor">
+    <form method="dialog">
+      <h3>先保存 AUTH_TOKEN</h3>
+      <label>AUTH_TOKEN
+        <input id="token-input" type="password" autocomplete="off">
+      </label>
+      <div class="editor-actions">
+        <button id="token-save" type="button" class="primary">保存并继续</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/settings.js"></script>
+</body>
+</html>

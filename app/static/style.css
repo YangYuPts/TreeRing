@@ -160,3 +160,29 @@ button.primary {
 .editor label input, .editor label select { margin-top: 4px; color: var(--ink); }
 
 .editor-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+
+/* --- 设置页 --- */
+.auth .back-link { color: var(--muted); text-decoration: none; font-size: 14px; }
+.auth .back-link:hover { color: var(--ink); }
+
+.settings-main { max-width: 720px; }
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px;
+  margin-bottom: 20px;
+}
+.card h2 { margin: 0 0 6px; font-size: 17px; }
+.field { display: block; margin: 12px 0; font-size: 14px; color: var(--muted); }
+.field select, .field input { display: block; width: 100%; margin-top: 4px; }
+.advanced { margin: 10px 0 4px; }
+.advanced summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.notice {
+  padding: 12px 14px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  color: var(--danger);
+}
+.status.error { color: var(--danger); }

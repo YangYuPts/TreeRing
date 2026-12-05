@@ -2,7 +2,7 @@
 
 > 一个自托管、AI 驱动的人生经历记录系统。通过对话采集回忆，AI 主动提问、异步抽取结构化事件、维护跨会话记忆，最终形成可浏览、可检索、可修正的个人时间线。
 
-**当前状态：阶段零已完成（假 AI 全链路可跑）。** 提交记录 → 后台抽取事件 → 时间线浏览 → 手动修正并留档，全部可在本机运行；接入真实 LLM 与 embedding 属于阶段一，尚未实现。架构文档见 [PROJECT.md](PROJECT.md)。
+**当前状态：阶段一进行中。** 阶段零（假 AI 全链路）已完成；现在可以在网页设置页里配置真实模型：对话走 DeepSeek API（`deepseek-chat`，可配回退模型），embedding 走本机 Ollama（`qwen3-embedding:0.6b`，1024 维）。API Key 由用户在界面填写后写入服务器本地 `.env`，不入数据库。架构文档见 [PROJECT.md](PROJECT.md)。
 
 ---
 
@@ -36,8 +36,8 @@ TreeRing 的出发点是三件事：
 |---|---|
 | 后端 | Python 3.12 · FastAPI · 进程内 asyncio 队列 |
 | 存储 | SQLite（WAL）+ sqlite-vec |
-| AI | 可替换的 `AIProvider` 抽象：OpenAI 兼容 / Ollama / Fake |
-| Embedding | Qwen3-Embedding-8B GGUF Q4_K_M（4096 维，独立部署） |
+| AI | 可替换的 provider 组合：主对话 + 回退对话 + embedding，全部在设置页切换 |
+| Embedding | 开发期 Ollama `qwen3-embedding:0.6b`（1024 维）；目标 Qwen3-Embedding-8B（4096 维，独立部署） |
 | 客户端 | Web PWA（React/Svelte）· 鸿蒙（先 Web 嵌入）· AstrBot 插件 |
 | 部署 | Docker Compose + Caddy（仓库提供容器文件，开发期不依赖 Docker） |
 
@@ -73,6 +73,19 @@ uv run uvicorn app.main:app --port 8000 --reload
 ```
 
 打开 <http://127.0.0.1:8000/>，在右上角填入与 `.env` 里一致的 `AUTH_TOKEN`，即可提交记录、浏览时间线、修正事件。
+
+### 配置模型（阶段一）
+
+1. 安装并启动 [Ollama](https://ollama.com/)，拉取 embedding 模型：
+   ```bash
+   ollama pull qwen3-embedding:0.6b
+   ```
+2. 打开右上角 **⚙ 设置**（<http://127.0.0.1:8000/settings>）：
+   - 主模型选 `deepseek-chat`（或 `deepseek-reasoner`），回退模型可留空；
+   - 在「API Key」里填入 DeepSeek Key 并保存——会写入服务器本地 `.env` 的 `AI_API_KEY`，不落数据库；
+   - Embedding 模型选 `qwen3-embedding:0.6b`，维度会自动填 1024；
+   - 点「测试对话」「测试 Embedding」确认连通，再点「保存设置」。
+3. 设置即时生效，无需重启。维度变化会自动重建向量缓存（P7）。
 
 常用命令：
 
