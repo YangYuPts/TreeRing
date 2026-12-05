@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TreeRing · 人生时间线</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="ring" aria-hidden="true"></span>
+      <h1>TreeRing</h1>
+      <span class="tagline">人生时间线 · 本地优先</span>
+    </div>
+    <div class="auth">
+      <input id="token" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
+      <button id="save-token" type="button">保存</button>
+      <span id="auth-state" class="hint"></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="compose" aria-label="记录">
+      <textarea id="content" rows="3"
+        placeholder="记点什么，比如：去年冬天我妈住院那阵子，我每天下班都往医院跑"></textarea>
+      <div class="compose-actions">
+        <span id="status" class="status" role="status"></span>
+        <button id="submit" type="button" class="primary">记下</button>
+      </div>
+    </section>
+
+    <section class="timeline" aria-label="时间线">
+      <div class="timeline-head">
+        <h2>时间线</h2>
+        <button id="refresh" type="button">刷新</button>
+      </div>
+      <ol id="items" class="items"></ol>
+      <p id="empty" class="empty" hidden>还没有记录。写下第一件小事吧。</p>
+    </section>
+  </main>
+
+  <dialog id="editor" class="editor">
+    <form method="dialog" id="editor-form">
+      <h3>修正事件</h3>
+      <label>标题
+        <input id="edit-title" type="text" maxlength="200">
+      </label>
+      <label>开始时间（ISO 8601，可留空）
+        <input id="edit-start" type="text" placeholder="2025-12-01T00:00:00+08:00">
+      </label>
+      <label>时间精度
+        <select id="edit-precision">
+          <option value="exact">exact</option>
+          <option value="day">day</option>
+          <option value="month">month</option>
+          <option value="year">year</option>
+          <option value="range">range</option>
+          <option value="unknown">unknown</option>
+        </select>
+      </label>
+      <p id="edit-meta" class="hint"></p>
+      <div class="editor-actions">
+        <button id="edit-cancel" type="button">取消</button>
+        <button id="edit-save" type="button" class="primary">保存修正</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

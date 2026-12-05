@@ -1,0 +1,207 @@
+/* TreeRing 阶段零网页壳：无构建、无依赖，只调后端 REST API。 */
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const TOKEN_KEY = "treering.token";
+
+let editing = null;
+let pollTimer = null;
+
+function token() {
+  return localStorage.getItem(TOKEN_KEY) || "";
+}
+
+function setStatus(text, isError = false) {
+  const el = $("status");
+  el.textContent = text;
+  el.classList.toggle("error", isError);
+}
+
+async function api(path, options = {}) {
+  const headers = Object.assign(
+    { "Content-Type": "application/json" },
+    options.headers || {},
+  );
+  if (token()) headers.Authorization = "Bearer " + token();
+  const response = await fetch(path, Object.assign({}, options, { headers }));
+  if (response.status === 401) {
+    throw new Error("认证失败：请检查 AUTH_TOKEN");
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error((body.error && body.error.message) || response.statusText);
+  }
+  return body;
+}
+
+function fmtWhen(item) {
+  if (!item.start_time) return "时间未知";
+  const precision = item.time_precision;
+  const iso = item.start_time;
+  const year = iso.slice(0, 4);
+  const month = iso.slice(5, 7);
+  const day = iso.slice(8, 10);
+  if (precision === "year") return year;
+  if (precision === "month") return `${year}-${month}`;
+  if (precision === "day") return `${year}-${month}-${day}`;
+  return `${year}-${month}-${day} ${iso.slice(11, 16)}`;
+}
+
+function render(items) {
+  const list = $("items");
+  list.textContent = "";
+  $("empty").hidden = items.length > 0;
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.className = "item";
+
+    const when = document.createElement("div");
+    when.className = "when";
+    when.textContent = fmtWhen(item);
+
+    const main = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = item.title;
+    main.appendChild(title);
+
+    if (item.summary) {
+      const summary = document.createElement("div");
+      summary.className = "summary";
+      summary.textContent = item.summary;
+      main.appendChild(summary);
+    }
+
+    if (item.entity_names && item.entity_names.length) {
+      const chips = document.createElement("div");
+      chips.className = "chips";
+      for (const name of item.entity_names) {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.textContent = name;
+        chips.appendChild(chip);
+      }
+      main.appendChild(chips);
+    }
+
+    li.appendChild(when);
+    li.appendChild(main);
+    li.addEventListener("click", () => openEditor(item.event_id));
+    list.appendChild(li);
+  }
+}
+
+async function loadTimeline() {
+  if (!token()) {
+    setStatus("先填入 AUTH_TOKEN 并保存");
+    return;
+  }
+  try {
+    const data = await api("/api/v1/timeline?limit=50");
+    render(data.items);
+    setStatus("");
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+async function submitEntry() {
+  const content = $("content").value.trim();
+  if (!content) return;
+  const button = $("submit");
+  button.disabled = true;
+  setStatus("已提交，等待后台抽取…");
+  try {
+    const accepted = await api("/api/v1/entries", {
+      method: "POST",
+      body: JSON.stringify({ content, source_channel: "web" }),
+    });
+    $("content").value = "";
+    await waitForTask(accepted.task_id);
+    await loadTimeline();
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function waitForTask(taskId, attempt = 0) {
+  return new Promise((resolve, reject) => {
+    const tick = async () => {
+      try {
+        const task = await api(`/api/v1/tasks/${taskId}`);
+        if (task.status === "done") {
+          setStatus(`抽取完成，新增 ${task.events_created} 个事件`);
+          return resolve(task);
+        }
+        if (task.status === "failed") {
+          return reject(new Error(task.error || "抽取失败"));
+        }
+        if (attempt++ > 100) return reject(new Error("等待超时"));
+        pollTimer = setTimeout(tick, 200);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    tick();
+  });
+}
+
+async function openEditor(eventId) {
+  try {
+    const event = await api(`/api/v1/events/${eventId}`);
+    editing = event;
+    $("edit-title").value = event.title || "";
+    $("edit-start").value = event.start_time || "";
+    $("edit-precision").value = event.time_precision || "unknown";
+    $("edit-meta").textContent =
+      `来源 ${event.entries.length} 条记录 · 修正历史 ${event.revisions.length} 条 · ` +
+      `revision ${event.revision}`;
+    $("editor").showModal();
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+async function saveEdit() {
+  if (!editing) return;
+  const payload = { title: $("edit-title").value.trim() || editing.title };
+  const start = $("edit-start").value.trim();
+  if (start) payload.start_time = start;
+  payload.time_precision = $("edit-precision").value;
+  try {
+    await api(`/api/v1/events/${editing.id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    $("editor").close();
+    setStatus("已保存修正（历史已留档）");
+    await loadTimeline();
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
+function init() {
+  const saved = token();
+  if (saved) $("token").value = saved;
+  $("auth-state").textContent = saved ? "" : "未设置";
+
+  $("save-token").addEventListener("click", () => {
+    localStorage.setItem(TOKEN_KEY, $("token").value.trim());
+    $("auth-state").textContent = "已保存";
+    loadTimeline();
+  });
+  $("submit").addEventListener("click", submitEntry);
+  $("refresh").addEventListener("click", loadTimeline);
+  $("edit-cancel").addEventListener("click", () => $("editor").close());
+  $("edit-save").addEventListener("click", saveEdit);
+  $("content").addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") submitEntry();
+  });
+
+  loadTimeline();
+}
+
+document.addEventListener("DOMContentLoaded", init);

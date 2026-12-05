@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from ai.provider import get_provider
 from models.db import Database
@@ -18,6 +21,8 @@ from .routers import entries, events, health, meta, tasks, timeline
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -48,6 +53,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for router in (health.router, meta.router, entries.router, events.router,
                    timeline.router, tasks.router):
         app.include_router(router)
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
     return app
 
 
