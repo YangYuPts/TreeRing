@@ -18,6 +18,14 @@ _RELATIVE_YEAR = re.compile(r"(前年|去年|今年|明年)")
 _MONTH = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月")
 _SEASON = re.compile(r"(春天|夏天|秋天|冬天|年初|年底|春节|暑假|寒假)")
 
+# 关键词 → (规范名, 类型, 角色)；阶段零只做最简单的规则匹配。
+_ENTITY_RULES = [
+    (("医院",), "医院", "place", "location"),
+    (("妈", "母亲"), "母亲", "person", "participant"),
+    (("爸", "父亲"), "父亲", "person", "participant"),
+    (("公司",), "公司", "org", "participant"),
+]
+
 
 def _iso(dt: datetime) -> str:
     return dt.isoformat(timespec="seconds")
@@ -127,6 +135,15 @@ class FakeProvider:
                     "location": None,
                     "confidence": 0.5,
                     "time_index": 0,
+                    "entities": self._entities(sentence),
                 }
             )
         return drafts
+
+    @staticmethod
+    def _entities(sentence: str) -> list[dict]:
+        entities: list[dict] = []
+        for keywords, name, entity_type, role in _ENTITY_RULES:
+            if any(keyword in sentence for keyword in keywords):
+                entities.append({"name": name, "entity_type": entity_type, "role": role})
+        return entities

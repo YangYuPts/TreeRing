@@ -105,6 +105,63 @@ async function loadTimeline() {
   }
 }
 
+function fmtDistance(item) {
+  return typeof item.distance === "number" ? item.distance.toFixed(3) : "";
+}
+
+function renderSearch(items) {
+  const list = $("search-results");
+  list.textContent = "";
+  $("search-clear").hidden = items.length === 0;
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.className = "item";
+
+    const when = document.createElement("div");
+    when.className = "when";
+    when.textContent = item.kind === "event" ? fmtWhen(item) : "原文";
+
+    const main = document.createElement("div");
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = item.kind === "event" ? item.title : item.content;
+    main.appendChild(title);
+
+    const meta = document.createElement("div");
+    meta.className = "summary";
+    meta.textContent = `[${item.kind}] 距离 ${fmtDistance(item)}`;
+    main.appendChild(meta);
+
+    li.appendChild(when);
+    li.appendChild(main);
+    if (item.kind === "event") li.addEventListener("click", () => openEditor(item.id));
+    list.appendChild(li);
+  }
+  $("search-state").textContent = items.length ? `找到 ${items.length} 条` : "没有匹配";
+}
+
+async function runSearch() {
+  const query = $("search-input").value.trim();
+  if (!query) return;
+  $("search-state").textContent = "搜索中…";
+  try {
+    const data = await api("/api/v1/search/semantic", {
+      method: "POST",
+      body: JSON.stringify({ query, limit: 10 }),
+    });
+    renderSearch(data.items);
+  } catch (error) {
+    $("search-state").textContent = error.message;
+  }
+}
+
+function clearSearch() {
+  $("search-results").textContent = "";
+  $("search-state").textContent = "";
+  $("search-input").value = "";
+  $("search-clear").hidden = true;
+}
+
 async function submitEntry() {
   const content = $("content").value.trim();
   if (!content) return;
@@ -199,6 +256,11 @@ function init() {
   $("edit-save").addEventListener("click", saveEdit);
   $("content").addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") submitEntry();
+  });
+  $("search-btn").addEventListener("click", runSearch);
+  $("search-clear").addEventListener("click", clearSearch);
+  $("search-input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") runSearch();
   });
 
   loadTimeline();

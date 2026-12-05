@@ -31,6 +31,17 @@
       </div>
     </section>
 
+    <section class="search" aria-label="检索">
+      <div class="search-row">
+        <input id="search-input" type="search" autocomplete="off"
+          placeholder="搜搜看，比如：住院那段日子">
+        <button id="search-btn" type="button">搜索</button>
+        <button id="search-clear" type="button" class="ghost" hidden>清除</button>
+      </div>
+      <p id="search-state" class="hint" role="status"></p>
+      <ul id="search-results" class="items"></ul>
+    </section>
+
     <section class="timeline" aria-label="时间线">
       <div class="timeline-head">
         <h2>时间线</h2>

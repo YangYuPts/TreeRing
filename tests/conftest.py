@@ -27,6 +27,7 @@ def tmp_path() -> Path:
 @pytest.fixture()
 def settings(tmp_path) -> Settings:
     return Settings(
+        _env_file=None,  # 隔离开发机真实 .env（含用户的 API Key）
         auth_token="test-token",
         db_path=tmp_path / "test.db",
         embed_dim=8,

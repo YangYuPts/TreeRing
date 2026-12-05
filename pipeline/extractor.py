@@ -16,8 +16,39 @@ TIME_PROMPT = (
 EVENT_PROMPT = (
     "你是事件抽取器。从原文中抽取事件，只使用原文出现的信息，"
     "输出 JSON 对象 {\"events\": [...]}，每个事件包含 title、description、"
-    "location、confidence、time_index。"
+    "location、confidence、time_index、entities。"
+    "entities 是数组中的人物/地点/物品/组织，每项包含 name、entity_type"
+    "（person|place|object|org|other）、role（participant|location|subject|other）；"
+    "没有实体时给空数组。"
 )
+
+ENTITY_TYPES = {"person", "place", "object", "org", "other"}
+ENTITY_ROLES = {"participant", "location", "subject", "other"}
+
+
+def _normalize_entities(raw: object) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    entities: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        entity_type = str(item.get("entity_type") or item.get("type") or "other")
+        if entity_type not in ENTITY_TYPES:
+            entity_type = "other"
+        role = str(item.get("role") or "participant")
+        if role not in ENTITY_ROLES:
+            role = "other"
+        key = (name[:100], entity_type)
+        if key in seen:
+            continue
+        seen.add(key)
+        entities.append({"name": name[:100], "entity_type": entity_type, "role": role})
+    return entities
 
 
 def _load_json(raw: str):
@@ -65,6 +96,9 @@ async def extract_events(
         return []
     drafts = payload.get("events", []) if isinstance(payload, dict) else []
     for draft in drafts:
+        if not isinstance(draft, dict):
+            continue
+        draft["entities"] = _normalize_entities(draft.get("entities"))
         index = draft.get("time_index", 0)
         if isinstance(index, int) and 0 <= index < len(times):
             draft["_time"] = times[index]

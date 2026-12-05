@@ -66,6 +66,8 @@
 | D037 | 2026-12-05 | **API Key 只在设置页填写，写入服务器 `.env` 的 `AI_API_KEY`，绝不入库**；接口只回显「已配置 + 末四位」 | 数据库文件会被备份/拷走，密钥存库即明文风险；`.env` 已在 `.gitignore`，与 P 类隐私要求一致 | 本次讨论 |
 | D038 | 2026-12-05 | 回退模型**由用户在设置页自选**（可留空）；主模型异常（超时/HTTP 错误）时自动尝试回退 | 用户明确要求"给用户提供设置界面，让用户可以自己设置" | 本次讨论 |
 | D039 | 2026-12-05 | 开发期 embedding 用本机 Ollama `qwen3-embedding:0.6b`（**1024 维**），替代目标 Qwen3-Embedding-8B（4096 维）；维度由 `EMBED_DIM` / `app_settings.embedding.dim` 决定，变更时自动重建 vec 表（P7），上线目标模型时跑 `reembed_all` | 8B 需约 8GB 显存独显，开发机 5060 Laptop 8GB 同时跑对话与向量会挤；0.6B 对中文短文本足够阶段一验证，且完全本地、无 GPU 争抢 | 本次讨论 |
+| D040 | 2026-12-05 | 检索走两条路：`POST /api/v1/search/semantic`（向量 KNN，`scope`=both/entries/events，距离用 cosine）与 `POST /api/v1/search/keyword`（LIKE 兜底，转义 `%`/`_`）；向量表统一声明 `distance_metric=cosine`，维度或度量不匹配自动丢弃重建（P7） | embedding 输出未归一化，L2 会偏向长文本；关键词兜底在向量缺失（模型未启动/未重算）时仍可用 | 本次实现 |
+| D041 | 2026-12-05 | 抽取步骤 3 与事件抽取合并为一次调用：事件对象内带 `entities[{name, entity_type, role}]`，Worker 按 `(name, entity_type)` 去重写入 `entities` 并关联 `event_entities`；别名与跨事件消歧暂不做 | 少一次模型往返、少一次 JSON 解析；精确同名 + 实体类型合并足够阶段一，误合并风险低 | 本次实现 |
 
 ---
 

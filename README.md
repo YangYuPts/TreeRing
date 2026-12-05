@@ -2,7 +2,7 @@
 
 > 一个自托管、AI 驱动的人生经历记录系统。通过对话采集回忆，AI 主动提问、异步抽取结构化事件、维护跨会话记忆，最终形成可浏览、可检索、可修正的个人时间线。
 
-**当前状态：阶段一进行中。** 阶段零（假 AI 全链路）已完成；现在可以在网页设置页里配置真实模型：对话走 DeepSeek API（`deepseek-chat`，可配回退模型），embedding 走本机 Ollama（`qwen3-embedding:0.6b`，1024 维）。API Key 由用户在界面填写后写入服务器本地 `.env`，不入数据库。架构文档见 [PROJECT.md](PROJECT.md)。
+**当前状态：阶段一进行中。** 阶段零（假 AI 全链路）已完成；现在可以在网页设置页里配置真实模型：对话走 DeepSeek API（`deepseek-chat`，可配回退模型），embedding 走本机 Ollama（`qwen3-embedding:0.6b`，1024 维）。API Key 由用户在界面填写后写入服务器本地 `.env`，不入数据库。抽取已覆盖**时间解析、事件、实体**，提交后自动向量化，网页与 API 均支持**语义检索 + 关键词兜底**。架构文档见 [PROJECT.md](PROJECT.md)。
 
 ---
 
@@ -87,12 +87,27 @@ uv run uvicorn app.main:app --port 8000 --reload
    - 点「测试对话」「测试 Embedding」确认连通，再点「保存设置」。
 3. 设置即时生效，无需重启。维度变化会自动重建向量缓存（P7）。
 
+### 检索
+
+时间线上方有搜索框。也可以直接调 API：
+
+```bash
+curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
+  -d '{"query":"住院那段日子","limit":5}' \
+  http://127.0.0.1:8000/api/v1/search/semantic
+```
+
+- `POST /api/v1/search/semantic`：向量 KNN，`scope` 可选 `both`（默认）/`entries`/`events`，结果按 cosine 距离升序。
+- `POST /api/v1/search/keyword`：`LIKE` 兜底，向量缺失（模型没启动、还没重算）时也能用。
+- 切换 embedding 模型或维度后，跑 `uv run python scripts/reembed_all.py` 重算全部向量（P7）。
+
 常用命令：
 
 ```bash
 uv run pytest -q                         # 运行测试
 uv run ruff check .                      # 代码检查
 uv run python scripts/smoke_vec.py       # 验证 sqlite-vec 可用（P7）
+uv run python scripts/reembed_all.py     # 全量重算向量（切换 embedding 后）
 ```
 
 > Windows 提示：若 `uv` 报缓存目录无权限，设置 `UV_CACHE_DIR=C:/Users/<you>/Desktop/TreeRing/.uv-cache`；本机 TLS 若经过代理，设置 `UV_SYSTEM_CERTS=1`。更多坑见 [DECISIONS.md](DECISIONS.md) §六。
