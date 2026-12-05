@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from app.config import Settings
 
-_CN_PUNCT = "。！？!?；;\n"
+_CN_PUNCT = "。！？!?\n"
 
 _RELATIVE_YEAR = re.compile(r"(前年|去年|今年|明年)")
 _MONTH = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月")

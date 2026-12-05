@@ -15,8 +15,16 @@ TIME_PROMPT = (
 )
 EVENT_PROMPT = (
     "你是事件抽取器。从原文中抽取事件，只使用原文出现的信息，"
-    "输出 JSON 对象 {\"events\": [...]}，每个事件包含 title、description、"
-    "location、confidence、time_index、entities。"
+    '输出 JSON 对象 {"events": [...]}，每个事件包含 title、description、'
+    "location、confidence、time_index、entities。\n"
+    "拆分规则（重要）：\n"
+    "1. 默认整段话就是一个事件。只有原文明确写到另一件互不相关的事"
+    "（换了时间点、换了地点，或用「后来」「第二天」「之后」引出新阶段）才拆成多个事件。\n"
+    "2. 同一件事的补充说明——谁在场、在哪、为什么、感受、持续多久——"
+    "都写进同一个事件的 description，不要为了多列事件而拆开。\n"
+    "3. 「去年冬天」「那阵子」这类背景修饰不构成拆分理由；一句话里用逗号或分号连接的"
+    "多个动作，只要属于同一段经历，就保留为一个事件。\n"
+    "4. 宁可合并，不要过度拆分；拿不准时算一个事件。\n"
     "entities 是数组中的人物/地点/物品/组织，每项包含 name、entity_type"
     "（person|place|object|org|other）、role（participant|location|subject|other）；"
     "没有实体时给空数组。"
