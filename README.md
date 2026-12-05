@@ -2,7 +2,7 @@
 
 > 一个自托管、AI 驱动的人生经历记录系统。通过对话采集回忆，AI 主动提问、异步抽取结构化事件、维护跨会话记忆，最终形成可浏览、可检索、可修正的个人时间线。
 
-**当前状态：设计阶段。** 架构文档已定稿至 v0.2，代码尚未开始（按 [PROJECT.md](PROJECT.md) §11 阶段零推进）。下面的接口与目录结构是**目标形态**，不是已实现的功能。
+**当前状态：阶段零已完成（假 AI 全链路可跑）。** 提交记录 → 后台抽取事件 → 时间线浏览 → 手动修正并留档，全部可在本机运行；接入真实 LLM 与 embedding 属于阶段一，尚未实现。架构文档见 [PROJECT.md](PROJECT.md)。
 
 ---
 
@@ -49,25 +49,40 @@ TreeRing/
 ├── DECISIONS.md        # 决策记录：每定一件事追加一行，写清理由
 ├── .env.example        # 环境变量模板（复制为 .env）
 ├── LICENSE             # AGPL-3.0
-├── app/                # FastAPI 入口、路由、Pydantic 模型   ← 待建
-├── pipeline/           # 异步 Worker、抽取、时间解析、向量化  ← 待建
-├── models/             # 数据库 schema、迁移、sqlite-vec 表   ← 待建
-├── ai/                 # 提供商抽象层与各实现                ← 待建
-├── fakes/              # 假 AI：固定脚本 + 录制样本           ← 待建
-├── scripts/            # reembed_all、smoke_vec 等运维脚本    ← 待建
-├── tests/              # 单元 / 集成 / 录制样本回归           ← 待建
+├── app/                # FastAPI 入口、路由、Pydantic 模型、静态网页壳
+├── pipeline/           # 异步 Worker、抽取、时间解析
+├── models/             # 数据库 schema、迁移、sqlite-vec 表
+├── ai/                 # 提供商抽象层与各实现
+├── fakes/              # 假 AI：固定脚本 + 录制样本
+├── scripts/            # reembed_all、smoke_vec 等运维脚本
+├── tests/              # 单元 / 集成 / 录制样本回归
 └── data/               # SQLite 文件（gitignore）
 ```
 
-## 快速开始（暂不可用）
+## 快速开始
 
-开发环境与启动方式将在阶段零完成后补全。落地的目标形态是：
+需要 [uv](https://docs.astral.sh/uv/)（会自动准备 Python 3.12）。
 
 ```bash
-uv sync                                  # 安装依赖（Python 3.12）
-cp .env.example .env                     # 生成 AUTH_TOKEN 后填入
-uv run uvicorn app.main:app --reload     # http://127.0.0.1:8000
+uv sync                                  # 安装依赖
+cp .env.example .env                     # Windows: Copy-Item .env.example .env
+# 编辑 .env，把 AUTH_TOKEN 换成一个随机串：
+#   uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
+
+uv run uvicorn app.main:app --port 8000 --reload
 ```
+
+打开 <http://127.0.0.1:8000/>，在右上角填入与 `.env` 里一致的 `AUTH_TOKEN`，即可提交记录、浏览时间线、修正事件。
+
+常用命令：
+
+```bash
+uv run pytest -q                         # 运行测试
+uv run ruff check .                      # 代码检查
+uv run python scripts/smoke_vec.py       # 验证 sqlite-vec 可用（P7）
+```
+
+> Windows 提示：若 `uv` 报缓存目录无权限，设置 `UV_CACHE_DIR=C:/Users/<you>/Desktop/TreeRing/.uv-cache`；本机 TLS 若经过代理，设置 `UV_SYSTEM_CERTS=1`。更多坑见 [DECISIONS.md](DECISIONS.md) §六。
 
 ## 文档
 
