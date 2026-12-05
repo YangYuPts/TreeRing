@@ -22,6 +22,19 @@ def test_settings_defaults_are_fake(client) -> None:
     assert data["embedding"]["dim"] == 8
     assert data["api_key"] == {"configured": False, "hint": None}
     assert data["proactive"] == {"trigger": "on_open", "limit": 1}
+    assert data["ui"] == {"confirm_delete": True}
+
+
+def test_patch_confirm_delete_persists(client) -> None:
+    resp = client.patch(
+        "/api/v1/settings",
+        json={"ui": {"confirm_delete": False}},
+        headers=HEADERS,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["ui"]["confirm_delete"] is False
+    again = client.get("/api/v1/settings", headers=HEADERS).json()
+    assert again["ui"]["confirm_delete"] is False
 
 
 def test_settings_requires_token(client) -> None:

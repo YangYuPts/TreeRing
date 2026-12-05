@@ -52,6 +52,7 @@ def _defaults(settings: Settings) -> dict[str, Any]:
         },
         "proactive": {"trigger": "on_open", "limit": 1},
         "trash": {"retention_days": 30},
+        "ui": {"confirm_delete": True},
     }
 
 

@@ -571,6 +571,8 @@ topics  ──< topic_probes >── entries
 {
   "proactive_trigger": "on_open",   // 'on_open' | 'daily' | 'weekly' | 'off'
   "proactive_limit": 1,
+  "ui": { "confirm_delete": true }, // 删除前是否二次确认
+  "trash": { "retention_days": 30 },// 回收站保留天数，0=永不自动清理
   "ai_provider": "local"
 }
 ```

@@ -95,6 +95,21 @@
     </div>
   </dialog>
 
+  <dialog id="confirm-delete" class="editor confirm-delete">
+    <div class="followup-body">
+      <h3>删除这条经历？</h3>
+      <p id="confirm-delete-text" class="hint"></p>
+      <label class="check-row">
+        <input id="confirm-delete-remember" type="checkbox">
+        以后都不提示（可在设置页重新开启）
+      </label>
+      <div class="editor-actions">
+        <button id="confirm-delete-cancel" type="button" class="ghost">取消</button>
+        <button id="confirm-delete-ok" type="button" class="danger">删除</button>
+      </div>
+    </div>
+  </dialog>
+
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -40,12 +40,17 @@ class TrashSpec(BaseModel):
     retention_days: int = Field(default=30, ge=0, le=3650)
 
 
+class UiSpec(BaseModel):
+    confirm_delete: bool = True
+
+
 class SettingsPatch(BaseModel):
     primary: ModelSpec | None = None
     fallback: ModelSpec | None = None
     embedding: EmbeddingSpec | None = None
     proactive: ProactiveSpec | None = None
     trash: TrashSpec | None = None
+    ui: UiSpec | None = None
     api_key: str | None = Field(default=None, max_length=500)
 
 

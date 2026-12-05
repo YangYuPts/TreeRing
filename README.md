@@ -168,3 +168,4 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" 
 - 保留天数默认 30 天，可在「♻ 回收站」页面修改（`trash.retention_days`，`0` 表示永不自动清理，上限 3650）。
 - 保留期内随时「恢复」；到期后后台每小时清理一次，也可在页面点「清理已过期」或 `POST /api/v1/trash/purge`。
 - 页面 `http://127.0.0.1:8000/trash`；接口 `GET /api/v1/trash`、`POST /api/v1/trash/events/{id}/restore`、`DELETE /api/v1/trash/events/{id}` 等。
+- 删除前是否二次确认可在「⚙ 设置 → 界面」调整（默认开启）；确认窗口里勾选「以后都不提示」会直接关掉它；回收站里的「彻底删除」始终保留确认。

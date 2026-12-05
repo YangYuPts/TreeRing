@@ -134,6 +134,7 @@ function render() {
 
   $("proactive-trigger").value = s.proactive.trigger;
   $("proactive-limit").value = s.proactive.limit;
+  $("confirm-delete-pref").checked = !!(s.ui && s.ui.confirm_delete);
 
   $("api-key-state").textContent = s.api_key.configured
     ? `已配置（${s.api_key.hint || ""}）`
@@ -208,6 +209,7 @@ async function save(extra = {}, statusId = "status") {
       trigger: $("proactive-trigger").value,
       limit: Number($("proactive-limit").value),
     },
+    ui: { confirm_delete: $("confirm-delete-pref").checked },
     ...extra,
   };
   const data = await api("/api/v1/settings", {

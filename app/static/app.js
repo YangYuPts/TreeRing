@@ -6,6 +6,8 @@ const TOKEN_KEY = "treering.token";
 
 let editing = null;
 let pollTimer = null;
+let pendingDeleteId = null;
+let uiSettings = { confirm_delete: true };
 
 function token() {
   return localStorage.getItem(TOKEN_KEY) || "";
@@ -253,19 +255,57 @@ async function saveEdit() {
   }
 }
 
-async function deleteEditing() {
-  if (!editing) return;
-  const ok = window.confirm(
-    `删除「${editing.title}」？\n原始记录会保留，但这条经历不再出现在时间线里。`
-  );
-  if (!ok) return;
+async function deleteEvent(eventId) {
   try {
-    await api(`/api/v1/events/${editing.id}`, { method: "DELETE" });
+    await api(`/api/v1/events/${eventId}`, { method: "DELETE" });
     $("editor").close();
-    setStatus("已删除这条经历");
+    setStatus("已删除这条经历，可在回收站恢复");
     await loadTimeline();
   } catch (error) {
     setStatus(error.message, true);
+  }
+}
+
+function deleteEditing() {
+  if (!editing) return;
+  if (!uiSettings.confirm_delete) {
+    deleteEvent(editing.id);
+    return;
+  }
+  pendingDeleteId = editing.id;
+  $("confirm-delete-text").textContent =
+    `删除「${editing.title}」？删除后进入回收站，保留期内可以恢复。`;
+  $("confirm-delete-remember").checked = false;
+  $("confirm-delete").showModal();
+}
+
+async function confirmDelete() {
+  if (!pendingDeleteId) return;
+  const remember = $("confirm-delete-remember").checked;
+  const eventId = pendingDeleteId;
+  pendingDeleteId = null;
+  $("confirm-delete").close();
+  if (remember) {
+    uiSettings.confirm_delete = false;
+    try {
+      await api("/api/v1/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ ui: { confirm_delete: false } }),
+      });
+      setStatus("已记住：以后删除不再询问，可在设置页重新开启");
+    } catch (error) {
+      setStatus(`已删除，但记住偏好失败：${error.message}`, true);
+    }
+  }
+  await deleteEvent(eventId);
+}
+
+async function loadUiSettings() {
+  try {
+    const data = await api("/api/v1/settings");
+    if (data && data.ui) uiSettings = Object.assign(uiSettings, data.ui);
+  } catch (error) {
+    // 读不到设置时保持默认：仍然二次确认
   }
 }
 
@@ -360,7 +400,13 @@ function init() {
   $("followup-answer").addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") sendFollowup();
   });
+  $("confirm-delete-ok").addEventListener("click", confirmDelete);
+  $("confirm-delete-cancel").addEventListener("click", () => {
+    pendingDeleteId = null;
+    $("confirm-delete").close();
+  });
 
+  loadUiSettings();
   loadTimeline();
 }
 

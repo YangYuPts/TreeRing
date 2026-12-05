@@ -225,3 +225,8 @@ button.ghost:hover { color: var(--ink); }
 .trash-main .meta { color: var(--muted); font-size: 12px; }
 .trash-main .row-actions { display: flex; gap: 8px; margin-top: 4px; }
 .trash-main .entry-text { margin: 0; }
+
+/* 删除确认 */
+.confirm-delete { width: min(420px, 92vw); }
+.check-row { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 8px 0 2px; }
+.check-row input { width: 16px; height: 16px; }
