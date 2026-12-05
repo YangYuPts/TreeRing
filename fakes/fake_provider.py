@@ -76,6 +76,10 @@ class FakeProvider:
             )
         if step == "links":
             return json.dumps({"links": []}, ensure_ascii=False)
+        if step == "merge":
+            return json.dumps(
+                self._merge_answer(text), ensure_ascii=False
+            )
         return json.dumps({"events": self._events(text)}, ensure_ascii=False)
 
     @staticmethod
@@ -171,3 +175,73 @@ class FakeProvider:
             if any(keyword in sentence for keyword in keywords):
                 entities.append({"name": name, "entity_type": entity_type, "role": role})
         return entities
+
+    def _merge_answer(self, prompt: str) -> dict:
+        """规则版合并：回答里出现「十二月二十号」「XX 医院」就补回第一个旧事件。"""
+        head = prompt.split("这次回答抽出的新事件")[0]
+        tail = prompt.split("这次回答抽出的新事件")[-1]
+        answer = prompt.split("用户回答：")[-1].strip()
+        old_id = re.search(r'"id":\s*"([^"]+)"', head)
+        new_ids = re.findall(r'"id":\s*"([^"]+)"', tail.split("用户回答：")[0])
+        if old_id is None:
+            return {"merges": [], "drop_event_ids": []}
+
+        patch: dict[str, str] = {}
+        day = _CN_DAY.search(answer)
+        year = re.search(r'"start_time":\s*"(\d{4})-\d{2}-\d{2}T', head)
+        if day and year:
+            month, day_num = _cn_int(day.group(1)), _cn_int(day.group(2))
+            if 1 <= month <= 12 and 1 <= day_num <= 31:
+                patch["start_time"] = (
+                    f"{int(year.group(1))}-{month:02d}-{day_num:02d}T00:00:00+08:00"
+                )
+                patch["time_precision"] = "day"
+                patch["time_raw"] = day.group(0)
+
+        place = _PLACE.search(answer)
+        if place:
+            patch["location"] = place.group(1)
+
+        if not patch:
+            return {"merges": [], "drop_event_ids": []}
+        return {
+            "merges": [
+                {
+                    "event_id": old_id.group(1),
+                    "patch": patch,
+                    "reason": "回答补全了时间与地点",
+                }
+            ],
+            "drop_event_ids": new_ids,
+        }
+
+
+_CN_DAY = re.compile(
+    r"([一二三四五六七八九十\d]{1,3})\s*月\s*([一二三四五六七八九十\d]{1,3})\s*[日号]"
+)
+_PLACE = re.compile(r"(?:在|于|到|去)?([\u4e00-\u9fa5]{2,10}(?:医院|诊所|学校|公司))")
+_CN_DIGITS = {
+    "零": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+
+
+def _cn_int(text: str) -> int:
+    """把「十二」「二十」「十二月」这类中文数词转成整数。"""
+    if text.isdigit():
+        return int(text)
+    if "十" in text:
+        left, _, right = text.partition("十")
+        tens = _CN_DIGITS.get(left, 1) if left else 1
+        ones = _CN_DIGITS.get(right, 0) if right else 0
+        return tens * 10 + ones
+    return _CN_DIGITS.get(text, 0)

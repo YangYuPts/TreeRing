@@ -132,3 +132,57 @@ def test_chat_requires_auth_and_unknown_entry(client):
         "/api/v1/chat/start", json={"entry_id": "missing"}, headers=HEADERS
     )
     assert response.status_code == 404
+
+
+def _timeline(client) -> list[dict]:
+    return client.get("/api/v1/timeline", headers=HEADERS).json()["items"]
+
+
+def test_answer_merges_back_into_original_event(client):
+    created = _post_entry(client)
+    items = _timeline(client)
+    assert len(items) == 1
+    event_id = items[0]["event_id"]
+    # 原事件是「去年冬天」→ 年精度，规范到该年 1 月 1 日（UTC 上是上一年 12 月 31 日）
+    before = client.get(f"/api/v1/events/{event_id}", headers=HEADERS).json()
+    base_year = int(before["start_time"][:4])
+
+    session_id = _start(client, created["entry_id"])["session_id"]
+    body = client.post(
+        "/api/v1/chat/message",
+        json={"session_id": session_id, "content": "在市中心医院，十二月二十号左右"},
+        headers=HEADERS,
+    ).json()
+    assert body["status"] == "open"
+    task = _wait_task(client, body["task_id"])
+    assert task["status"] == "done", task
+    assert task["merged"] == 1
+
+    detail = client.get(f"/api/v1/events/{event_id}", headers=HEADERS).json()
+    assert detail["start_time"] == f"{base_year}-12-19T16:00:00+00:00"
+    assert detail["time_precision"] == "day"
+    assert detail["location"] == "市中心医院"
+    assert detail["revision"] == 2
+    assert detail["revisions"][0]["changed_by"] == "ai"
+    assert len(detail["entries"]) == 2
+
+    # 时间线不重复：回答抽出的新事件被折叠，只剩原事件
+    assert [item["event_id"] for item in _timeline(client)] == [event_id]
+
+
+def test_answer_without_details_leaves_original_untouched(client):
+    created = _post_entry(client)
+    event_id = _timeline(client)[0]["event_id"]
+
+    session_id = _start(client, created["entry_id"])["session_id"]
+    body = client.post(
+        "/api/v1/chat/message",
+        json={"session_id": session_id, "content": "我妹妹也在"},
+        headers=HEADERS,
+    ).json()
+    task = _wait_task(client, body["task_id"])
+    assert task["merged"] == 0
+
+    detail = client.get(f"/api/v1/events/{event_id}", headers=HEADERS).json()
+    assert detail["revision"] == 1
+    assert detail["start_time"] is not None

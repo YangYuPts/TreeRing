@@ -726,7 +726,9 @@ def get_provider(config) -> AIProvider:
 ### 7.4 会话与数据流
 - 每次 `/chat/start` 为一条 `entry_id` 建会话，存 `followup_sessions`（问题队列、已问次数、状态）。
 - `/chat/message`：回答写入 `entries`（`session_id` = 追问会话 ID，`source_channel` = 来源端），异步进入抽取管道；同步返回下一个问题或收尾。
-- 回答中的新信息进入事件（补全 `start_time/time_precision/location` 或新增事件），并更新 `topic_probes.answered`（若来自话题会话）。
+- 回答中的新信息进入事件：能补全就补全（`start_time/time_precision/location`，只填空字段，时间字段仅当回答给出的精度更细时才覆盖），补不了就新增事件。
+- 补全走 `event_revisions`（`changed_by='ai'`）并 `revision+1`；被完全吸收的新事件 `status='merged'`，从时间线隐藏，实体与来源 entry 改挂原事件，避免同一次经历散成两条。
+- 若来自话题会话，同步更新 `topic_probes.answered`。
 - **不重复走话题选择**：会话内追问只围绕当前上下文。
 
 ### 7.5 叙事打磨（AI 只改表达）

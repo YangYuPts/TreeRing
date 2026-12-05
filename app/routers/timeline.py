@@ -26,7 +26,7 @@ _ITEM_SQL = (
     "   JOIN entities et ON et.id = ee.entity_id"
     "   WHERE ee.event_id = e.id) AS entity_names"
     " FROM events e"
-    " WHERE e.status != 'deleted' AND e.start_time IS NOT NULL"
+    " WHERE e.status NOT IN ('deleted', 'merged') AND e.start_time IS NOT NULL"
 )
 
 

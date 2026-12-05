@@ -51,7 +51,8 @@ def should_stop(answer: str) -> str | None:
 def load_events(conn: sqlite3.Connection, entry_id: str) -> list[dict]:
     rows = conn.execute(
         "SELECT e.* FROM events e JOIN event_entries ee ON ee.event_id = e.id"
-        " WHERE ee.entry_id = ? AND e.status != 'deleted' ORDER BY e.start_time",
+        " WHERE ee.entry_id = ? AND e.status NOT IN ('deleted', 'merged')"
+        " ORDER BY e.start_time",
         (entry_id,),
     ).fetchall()
     events: list[dict] = []
@@ -76,7 +77,7 @@ def recent_events(
 ) -> list[dict]:
     rows = conn.execute(
         "SELECT id, title, start_time, time_precision FROM events"
-        " WHERE status != 'deleted' ORDER BY created_at DESC LIMIT ?",
+        " WHERE status NOT IN ('deleted', 'merged') ORDER BY created_at DESC LIMIT ?",
         (limit + len(exclude_ids),),
     ).fetchall()
     result = []

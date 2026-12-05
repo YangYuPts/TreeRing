@@ -15,7 +15,7 @@ from app import chapters
 from app.ids import uuid7
 from app.timeutil import now_iso, to_utc_iso
 from models.vector import pack
-from pipeline import followup, links
+from pipeline import followup, links, merge
 from pipeline.extractor import extract_events, parse_time
 
 if TYPE_CHECKING:
@@ -176,14 +176,21 @@ class PipelineWorker:
             created += 1
         self.db.conn.commit()
 
+        merged_ids, merged = await self._merge_into_context(
+            row, new_events, new_event_ids
+        )
         await self._embed_entry(entry_id, row["content"])
         for event_id, text in event_texts:
+            if event_id in merged_ids:
+                continue
             await self._embed_event(event_id, text)
-        await self._propose_links(new_events, set(new_event_ids))
+        remaining = [event for event in new_events if event["id"] not in merged_ids]
+        await self._propose_links(remaining, set(new_event_ids) - merged_ids)
         followup_id = await self._start_followup(row, new_event_ids)
         return {
             "events_created": created,
             "entities_created": entities_created,
+            "merged": len(merged),
             "followup_id": followup_id,
         }
 
@@ -293,6 +300,84 @@ class PipelineWorker:
                 self.db.conn.commit()
         except Exception:  # noqa: BLE001 - 关联是增强步骤
             log.warning("关联提议写入失败", exc_info=True)
+
+    async def _merge_into_context(
+        self, entry, new_events: list[dict], new_event_ids: list[str]
+    ) -> tuple[set[str], list[dict]]:
+        """把追问回答补回原事件（只在有 session_id 的回答上触发）。"""
+        if not entry["session_id"] or not new_events:
+            return set(), []
+        session = self.db.conn.execute(
+            "SELECT * FROM followup_sessions WHERE id = ?", (entry["session_id"],)
+        ).fetchone()
+        if session is None:
+            return set(), []
+        context_ids = json.loads(session["event_ids"] or "[]")
+        if not context_ids:
+            return set(), []
+        placeholders = ",".join("?" for _ in context_ids)
+        rows = self.db.conn.execute(
+            f"SELECT * FROM events WHERE id IN ({placeholders})"
+            " AND status NOT IN ('deleted', 'merged')",
+            context_ids,
+        ).fetchall()
+        contexts = [dict(row) for row in rows]
+        if not contexts:
+            return set(), []
+
+        try:
+            raw = await self.provider.complete(
+                [
+                    {
+                        "role": "user",
+                        "content": merge.build_prompt(
+                            contexts, new_events, entry["content"]
+                        ),
+                    }
+                ],
+                step="merge",
+            )
+            merges, drops = merge.parse(
+                raw, {context["id"] for context in contexts}, set(new_event_ids)
+            )
+        except Exception:  # noqa: BLE001 - 合并是增强步骤，失败保留新事件
+            log.warning("回答合并决策失败 entry=%s", entry["id"], exc_info=True)
+            return set(), []
+        if not merges:
+            return set(), []
+
+        now = now_iso()
+        applied = merge.apply(self.db.conn, merges, now)
+        if not applied:
+            return set(), []
+
+        target = applied[0]["event_id"]
+        self.db.conn.execute(
+            "INSERT OR IGNORE INTO event_entries (event_id, entry_id) VALUES (?, ?)",
+            (target, entry["id"]),
+        )
+        for merged_id in drops:
+            self.db.conn.execute(
+                "UPDATE events SET status = 'merged', updated_at = ? WHERE id = ?",
+                (now, merged_id),
+            )
+            for row in self.db.conn.execute(
+                "SELECT entity_id, role FROM event_entities WHERE event_id = ?",
+                (merged_id,),
+            ).fetchall():
+                self.db.conn.execute(
+                    "INSERT OR IGNORE INTO event_entities"
+                    " (event_id, entity_id, role) VALUES (?, ?, ?)",
+                    (target, row["entity_id"], row["role"]),
+                )
+            self.db.conn.execute(
+                "DELETE FROM event_entities WHERE event_id = ?", (merged_id,)
+            )
+            self.db.conn.execute(
+                "DELETE FROM event_chapters WHERE event_id = ?", (merged_id,)
+            )
+        self.db.conn.commit()
+        return set(drops), applied
 
     async def _start_followup(self, entry, event_ids: list[str]) -> str | None:
         """抽取完成后由 AI 决定是否追问；追问回答本身（有 session_id）不再套娃。"""

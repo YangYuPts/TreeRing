@@ -61,7 +61,7 @@ def list_events(
         clauses.append("e.status = ?")
         params.append(status)
     else:
-        clauses.append("e.status != 'deleted'")
+        clauses.append("e.status NOT IN ('deleted', 'merged')")
 
     where = " AND ".join(clauses)
     total = db.conn.execute(
@@ -154,13 +154,13 @@ def event_context(event_id: str, request: Request) -> dict:
     following = None
     if start is not None:
         previous = db.conn.execute(
-            "SELECT * FROM events WHERE status != 'deleted'"
+            "SELECT * FROM events WHERE status NOT IN ('deleted', 'merged')"
             " AND start_time IS NOT NULL AND (start_time, id) < (?, ?)"
             " ORDER BY start_time DESC, id DESC LIMIT 1",
             (start, event_id),
         ).fetchone()
         following = db.conn.execute(
-            "SELECT * FROM events WHERE status != 'deleted'"
+            "SELECT * FROM events WHERE status NOT IN ('deleted', 'merged')"
             " AND start_time IS NOT NULL AND (start_time, id) > (?, ?)"
             " ORDER BY start_time ASC, id ASC LIMIT 1",
             (start, event_id),

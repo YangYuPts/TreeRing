@@ -156,4 +156,4 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" 
 
 时间线条目的 `chapters` 字段给出它所属的时期与主题，`GET /api/v1/chapters` 可按 `kind=period|theme` 浏览。
 
-> 目前追问的回答会作为新记录独立抽取成事件，尚未自动合并回原事件字段——这是下一步。
+> 追问回答能补全原事件时会自动合并：只填空字段，AI 改动留 revision 快照；纯粹补充说明的新事件会折叠（`status='merged'`），时间线不会重复。
