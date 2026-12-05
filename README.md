@@ -191,3 +191,17 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" \
 - 保留期内随时「恢复」；到期后后台每小时清理一次，也可在页面点「清理已过期」或 `POST /api/v1/trash/purge`。
 - 页面 `http://127.0.0.1:8000/trash`；接口 `GET /api/v1/trash`、`POST /api/v1/trash/events/{id}/restore`、`DELETE /api/v1/trash/events/{id}` 等。
 - 删除前是否二次确认可在「⚙ 设置 → 界面」调整（默认开启）；确认窗口里勾选「以后都不提示」会直接关掉它；回收站里的「彻底删除」始终保留确认。
+
+## AstrBot 插件
+
+`integrations/astrbot/astrbot_plugin_treering/` 是一个 AstrBot v4 插件：在 QQ / Telegram 等聊天里
+`/记` 一条、`/查` 一段记忆、`/最近` 看时间线；普通消息默认也会静默记录（不打断 AI 对话，群聊默认关闭）。
+
+打包与安装：
+
+```bash
+uv run python scripts/pack_astrbot_plugin.py   # 生成 dist/astrbot_plugin_treering.zip
+```
+
+在 AstrBot WebUI「插件」页上传 zip，配置里填 TreeRing 的 `base_url` 与 `AUTH_TOKEN` 即可。
+后端与 AstrBot 部署在同一台服务器的步骤见 `deploy/README.md`。

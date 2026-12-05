@@ -1,0 +1,36 @@
+{
+  "base_url": {
+    "type": "string",
+    "description": "TreeRing 后端地址",
+    "hint": "插件与 TreeRing 在同一台机器上时用 http://127.0.0.1:8000",
+    "default": "http://127.0.0.1:8000"
+  },
+  "token": {
+    "type": "string",
+    "description": "TreeRing 的 AUTH_TOKEN",
+    "hint": "与后端 .env 里 AUTH_TOKEN 一致",
+    "secret": true,
+    "default": ""
+  },
+  "record_all": {
+    "type": "bool",
+    "description": "普通消息也自动记录（不打断 AI 对话）",
+    "default": true
+  },
+  "record_group": {
+    "type": "bool",
+    "description": "群聊里的普通消息也记录",
+    "default": false
+  },
+  "search_limit": {
+    "type": "int",
+    "description": "语义查询返回条数",
+    "default": 5,
+    "slider": { "min": 1, "max": 20, "step": 1 }
+  },
+  "timeout": {
+    "type": "float",
+    "description": "请求超时（秒）",
+    "default": 15
+  }
+}
