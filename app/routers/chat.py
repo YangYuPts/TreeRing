@@ -292,6 +292,21 @@ def _last_message_at(db) -> datetime | None:
         return None
 
 
+def _pending_question(db) -> dict | None:
+    """最后一条是助手消息且带着问题 → 用户没答就走了。"""
+    row = db.conn.execute(
+        "SELECT role, question FROM chat_messages"
+        " ORDER BY created_at DESC, rowid DESC LIMIT 1"
+    ).fetchone()
+    if row is None or row["role"] != "assistant" or not row["question"]:
+        return None
+    try:
+        question = json.loads(row["question"])
+    except ValueError:
+        return None
+    return question if isinstance(question, dict) and question.get("text") else None
+
+
 @router.post("/say")
 async def say(payload: ChatSay, request: Request) -> dict:
     """聊天入口：落一条记录、入队抽取，并立即给出回应与追问。"""
@@ -335,7 +350,10 @@ def messages(request: Request, limit: int = Query(default=50, ge=1, le=200)) -> 
 
 @router.post("/open")
 async def opening(request: Request) -> dict:
-    """用户重新打开应用时的主动开场；刚聊过则不打扰。"""
+    """用户重新打开应用时的主动开场；刚聊过则不打扰。
+
+    如果上次的问题还没回答，就接着那个问题问，而不是重新打招呼。
+    """
     db = request.app.state.db
     worker = request.app.state.worker
     last = _last_message_at(db)
@@ -345,9 +363,18 @@ async def opening(request: Request) -> dict:
         if datetime.now(UTC) - last < timedelta(hours=OPEN_AFTER_HOURS):
             return {"greeting": None, "question": None, "recent": True}
 
-    result = await chat_engine.compose_opening(
-        worker.provider, _history(db), _recent_events(db)
-    )
+    pending = _pending_question(db)
+    history = _history(db)
+    if pending is not None:
+        result = await chat_engine.compose_resume(worker.provider, history, pending)
+    else:
+        result = await chat_engine.compose_opening(
+            worker.provider, history, _recent_events(db)
+        )
     _store_message(db, "assistant", result["greeting"], result["question"])
     db.conn.commit()
-    return {"greeting": result["greeting"], "question": result["question"]}
+    return {
+        "greeting": result["greeting"],
+        "question": result["question"],
+        "resumed": pending is not None,
+    }

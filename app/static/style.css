@@ -304,6 +304,13 @@ body.chat-body {
   opacity: 0.55;
 }
 .msg.typing p { letter-spacing: 3px; color: var(--muted); }
+.chat-divider {
+  align-self: center;
+  margin: 6px 0;
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 1px;
+}
 .composer {
   display: flex;
   gap: 8px;

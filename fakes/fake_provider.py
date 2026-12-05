@@ -92,6 +92,17 @@ class FakeProvider:
                 },
                 ensure_ascii=False,
             )
+        if step == "chat_resume":
+            pending = ""
+            for message in messages:
+                content = message.get("content") or ""
+                if "上次没答的问题：" in content:
+                    pending = content.split("上次没答的问题：")[-1].strip()
+            question = {"text": pending, "target": "after"} if pending else None
+            return json.dumps(
+                {"greeting": "上次你还没说完，我们接着聊：", "question": question},
+                ensure_ascii=False,
+            )
         if step == "merge":
             return json.dumps(
                 self._merge_answer(text), ensure_ascii=False

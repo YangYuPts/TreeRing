@@ -33,6 +33,15 @@ OPEN_PROMPT = (
     '"target": "time|place|person|cause|feeling|after|story"} 或 null}'
 )
 
+RESUME_PROMPT = (
+    "你是 TreeRing 的记录伙伴。上次聊天时你问了一个问题，用户还没回答就离开了。"
+    "现在用户回来了，请用一两句自然的话接上（比如「上次你还没说完」），"
+    "然后把上次那个问题再问一遍；如果它已经不合适（时间过去太久或语境变了），"
+    "可以换一个更自然的问法。仍然只问一个问题，不要提新话题。只输出 JSON："
+    '{"greeting": "接上的话", "question": {"text": "追问", '
+    '"target": "time|place|person|cause|feeling|after"} 或 null}'
+)
+
 
 def _recent_text(events: list[dict], limit: int = 12) -> str:
     lines: list[str] = []
@@ -111,3 +120,23 @@ async def compose_opening(
     data = _parse(raw)
     greeting = str(data.get("greeting") or "").strip() or "你来了。"
     return {"greeting": greeting, "question": data["question"]}
+
+
+async def compose_resume(
+    provider, history: list[dict], pending: dict
+) -> dict:
+    """接着上次没答的问题继续，而不是重新开场。"""
+    messages = [
+        {"role": "system", "content": RESUME_PROMPT},
+        {"role": "system", "content": "聊天记录：\n" + _history_text(history)},
+        {"role": "system", "content": "上次没答的问题：" + pending.get("text", "")},
+        {"role": "user", "content": "（用户重新打开了应用）"},
+    ]
+    try:
+        raw = await provider.complete(messages, step="chat_resume")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("chat resume failed: %s", exc)
+        return {"greeting": "上次你还没说完，我们接着聊：", "question": pending}
+    data = _parse(raw)
+    greeting = str(data.get("greeting") or "").strip() or "上次你还没说完，我们接着聊："
+    return {"greeting": greeting, "question": data["question"] or pending}

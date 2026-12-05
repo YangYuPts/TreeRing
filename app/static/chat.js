@@ -105,9 +105,19 @@ function renderHistory(messages) {
   }
 }
 
+function divider(label) {
+  const line = document.createElement("p");
+  line.className = "chat-divider";
+  line.textContent = label;
+  el.messages.appendChild(line);
+  scrollToBottom();
+}
+
 async function opening() {
   const data = await api("/chat/open", { method: "POST" });
-  if (data.greeting) bubble("assistant", data.greeting, data.question);
+  if (!data.greeting) return;
+  if (data.resumed) divider("接着上次");
+  bubble("assistant", data.greeting, data.question);
 }
 
 async function boot() {
