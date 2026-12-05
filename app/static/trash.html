@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TreeRing · 回收站</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="ring" aria-hidden="true"></span>
+      <h1>回收站</h1>
+      <span class="tagline">删除的经历先放这里，到期自动清理</span>
+    </div>
+    <div class="auth">
+      <input id="token" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
+      <button id="save-token" type="button">保存</button>
+      <span id="auth-state" class="hint"></span>
+      <a class="back-link" href="/">← 回时间线</a>
+    </div>
+  </header>
+
+  <main class="trash-main">
+    <section class="card">
+      <h2>保留设置</h2>
+      <p class="hint">
+        删除的内容在这里保留
+        <input id="retention" type="number" min="0" max="3650" class="retention-input">
+        天后自动彻底删除；填 0 表示永不自动清理。
+        <button id="save-retention" type="button">保存</button>
+        <button id="purge-now" type="button" class="ghost">清理已过期</button>
+      </p>
+      <p id="status" class="hint" role="status"></p>
+    </section>
+
+    <section class="card">
+      <h2>删除的经历 <span id="event-count" class="count"></span></h2>
+      <p id="empty-events" class="empty" hidden>回收站里还没有删除的经历。</p>
+      <ul id="trash-events" class="items"></ul>
+    </section>
+
+    <section class="card">
+      <h2>删除的原始记录 <span id="entry-count" class="count"></span></h2>
+      <p id="empty-entries" class="empty" hidden>回收站里还没有删除的原始记录。</p>
+      <ul id="trash-entries" class="items"></ul>
+    </section>
+  </main>
+
+  <script src="/static/trash.js"></script>
+</body>
+</html>

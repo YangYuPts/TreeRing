@@ -158,4 +158,13 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" 
 
 > 追问回答能补全原事件时会自动合并：只填空字段，AI 改动留 revision 快照；纯粹补充说明的新事件会折叠（`status='merged'`），时间线不会重复。
 >
-> 删除：在时间线里点开一条经历，点「删除这条经历」即可（`DELETE /api/v1/events/{id}`，软删除，原始记录仍保留在数据库里但不再展示）。
+> 删除：在时间线里点开一条经历，点「删除这条经历」即可（`DELETE /api/v1/events/{id}`，软删除进回收站）。
+
+## 回收站
+
+删除的内容先进入回收站，不会立刻消失：
+
+- 时间线里点开经历 → 「删除这条经历」，或 `DELETE /api/v1/events/{id}`；原始记录用 `DELETE /api/v1/entries/{id}`。
+- 保留天数默认 30 天，可在「♻ 回收站」页面修改（`trash.retention_days`，`0` 表示永不自动清理，上限 3650）。
+- 保留期内随时「恢复」；到期后后台每小时清理一次，也可在页面点「清理已过期」或 `POST /api/v1/trash/purge`。
+- 页面 `http://127.0.0.1:8000/trash`；接口 `GET /api/v1/trash`、`POST /api/v1/trash/events/{id}/restore`、`DELETE /api/v1/trash/events/{id}` 等。

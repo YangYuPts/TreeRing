@@ -399,7 +399,7 @@ topics  ──< topic_probes >── entries
 | POST | `/entries` | 提交一条记录，返回 202 + entry_id，异步抽取 |
 | GET | `/entries` | 分页列表（`?limit=&offset=&source_channel=`） |
 | GET | `/entries/{id}` | 单条详情，含关联事件 ID |
-| DELETE | `/entries/{id}` | 软删除（仅标记，不物理删除） |
+| DELETE | `/entries/{id}` | 软删除，进入回收站（保留期内可恢复） |
 
 **POST /entries 请求体**
 ```json
@@ -423,7 +423,7 @@ topics  ──< topic_probes >── entries
 | PATCH | `/events/{id}` | 用户修正（触发 revision 快照） |
 | POST | `/events/{id}/merge` | 合并重复事件 |
 | GET | `/events/{id}/context` | 前后相邻事件（上下文回放） |
-| DELETE | `/events/{id}` | 删除事件（软删除，从时间线/章节/检索中消失，原始记录保留） |
+| DELETE | `/events/{id}` | 删除事件（软删除进入回收站；保留期内可恢复，到期物理删除） |
 
 **PATCH /events/{id} 请求体**（部分字段）
 ```json
@@ -434,6 +434,18 @@ topics  ──< topic_probes >── entries
   "status": "user_edited"
 }
 ```
+
+#### 回收站（trash）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/trash` | 已删除的事件与原始记录，含剩余保留天数 |
+| POST | `/trash/events/{id}/restore` | 恢复事件（重新挂回章节、补向量） |
+| POST | `/trash/entries/{id}/restore` | 恢复原始记录 |
+| DELETE | `/trash/events/{id}` | 立即彻底删除事件 |
+| DELETE | `/trash/entries/{id}` | 立即彻底删除原始记录 |
+| POST | `/trash/purge` | 手动清理已过期内容 |
+
+保留天数存于 `app_settings` 的 `trash.retention_days`（默认 30 天，`0` 表示永不自动清理），后台每小时清理一次过期内容。
 
 #### 时间线（timeline）
 | 方法 | 路径 | 说明 |
@@ -914,7 +926,8 @@ services:
 - [x] 管道步骤 5（向量化）+ `scripts/reembed_all.py`
 - [x] `POST /search/semantic`（结果带上下文回放；上下文回放字段待补）
 - [ ] AstrBot 插件 MVP：随手记录 + 关键词/语义查询
-- [x] 冒烟测试 + 基础 pytest（41 条）；录制样本回归待做
+- [x] 冒烟测试 + 基础 pytest（49 条）；录制样本回归待做
+- [x] 回收站（软删除 + 自定义保留期 + 过期自动清理）
 
 **验收标准**：通过 AstrBot 在聊天窗口发一句话，时间线出现事件；能通过聊天查询“我上次提到 X 是什么时候”并得到带上下文的结果。
 

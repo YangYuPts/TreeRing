@@ -1,7 +1,8 @@
 /* 设置页：模型选择、Key、embedding 维度，全部走 /api/v1/settings。 */
 "use strict";
 
-const TOKEN_KEY = "treering_token";
+const TOKEN_KEY = "treering.token";
+const LEGACY_TOKEN_KEY = "treering_token";
 const $ = (id) => document.getElementById(id);
 
 const state = { catalog: null, settings: null };
@@ -14,7 +15,11 @@ const PROVIDER_LABEL = {
 };
 
 function token() {
-  return localStorage.getItem(TOKEN_KEY) || "";
+  return (
+    localStorage.getItem(TOKEN_KEY) ||
+    localStorage.getItem(LEGACY_TOKEN_KEY) ||
+    ""
+  );
 }
 
 async function api(path, options = {}) {

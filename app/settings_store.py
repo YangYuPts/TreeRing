@@ -51,6 +51,7 @@ def _defaults(settings: Settings) -> dict[str, Any]:
             "dim": settings.embed_dim,
         },
         "proactive": {"trigger": "on_open", "limit": 1},
+        "trash": {"retention_days": 30},
     }
 
 

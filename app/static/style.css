@@ -214,3 +214,14 @@ button.ghost:hover { color: var(--ink); }
 .chapters { margin-top: 4px; }
 
 .danger { color: var(--danger); border-color: var(--danger); }
+
+/* 回收站 */
+.trash-main { max-width: 900px; margin: 0 auto; padding: 24px 16px 64px; display: grid; gap: 16px; }
+.trash-main .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; }
+.trash-main h2 { margin: 0 0 10px; font-size: 17px; }
+.trash-main .count { color: var(--muted); font-weight: 400; font-size: 13px; }
+.retention-input { width: 76px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.trash-main .items li { display: grid; gap: 4px; }
+.trash-main .meta { color: var(--muted); font-size: 12px; }
+.trash-main .row-actions { display: flex; gap: 8px; margin-top: 4px; }
+.trash-main .entry-text { margin: 0; }

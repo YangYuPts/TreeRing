@@ -179,8 +179,9 @@ def delete_event(event_id: str, request: Request) -> dict:
     _fetch_event(db, event_id)
     now = now_iso()
     db.conn.execute(
-        "UPDATE events SET status = 'deleted', updated_at = ? WHERE id = ?",
-        (now, event_id),
+        "UPDATE events SET status = 'deleted', deleted_at = ?, updated_at = ?"
+        " WHERE id = ?",
+        (now, now, event_id),
     )
     db.conn.execute("DELETE FROM event_chapters WHERE event_id = ?", (event_id,))
     if db.vector_enabled:

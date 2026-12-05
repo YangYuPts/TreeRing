@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,6 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from ai.bundle import build_bundle
+from app import trash as trash_service
 from app.settings_store import ConfigStore
 from models.db import Database
 from pipeline.worker import PipelineWorker
@@ -30,11 +32,14 @@ from .routers import (
     timeline,
 )
 from .routers import settings as settings_api
+from .routers import trash as trash_api
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+PURGE_INTERVAL_SECONDS = 3600
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -57,9 +62,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.store = store
         app.state.bundle = bundle
         app.state.worker = worker
+
+        async def _purge_loop() -> None:
+            """每小时清一次过期回收站内容；保留天数来自设置。"""
+            while True:
+                try:
+                    trash_service.purge_expired(
+                        db, trash_service.retention_days(store)
+                    )
+                except Exception:  # noqa: BLE001 - 后台任务不能把进程带崩
+                    logging.getLogger("treering").exception("回收站自动清理失败")
+                await asyncio.sleep(PURGE_INTERVAL_SECONDS)
+
+        # 启动时先清一次，避免停机期间堆积
+        try:
+            trash_service.purge_expired(db, trash_service.retention_days(store))
+        except Exception:  # noqa: BLE001
+            logging.getLogger("treering").exception("回收站启动清理失败")
+        purge_task = asyncio.create_task(_purge_loop())
         try:
             yield
         finally:
+            purge_task.cancel()
             await worker.stop()
             db.close()
 
@@ -76,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         chapters.router,
         chat.router,
         search.router,
+        trash_api.router,
         tasks.router,
     ):
         app.include_router(router)
@@ -89,6 +114,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/settings", include_in_schema=False)
     def settings_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "settings.html")
+
+    @app.get("/trash", include_in_schema=False)
+    def trash_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "trash.html")
 
     return app
 
