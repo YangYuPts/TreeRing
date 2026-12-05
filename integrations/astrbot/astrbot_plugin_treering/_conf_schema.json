@@ -32,5 +32,27 @@
     "type": "float",
     "description": "请求超时（秒）",
     "default": 15
+  },
+  "enable_memory_bridge": {
+    "type": "bool",
+    "description": "接入「我会永远陪着你」的外部记忆",
+    "hint": "开启后，陪伴插件的回复和主动联系会读取你的时间线；它的日记、梦境、主动消息也会写回 TreeRing",
+    "default": true
+  },
+  "enable_tools": {
+    "type": "bool",
+    "description": "提供 LLM 工具，让其他插件也能检索/记录时间线",
+    "hint": "treering_search_timeline / treering_remember",
+    "default": true
+  },
+  "bridge_priority": {
+    "type": "int",
+    "description": "记忆 provider 优先级（数字小的先被使用）",
+    "default": 0
+  },
+  "bridge_timeout": {
+    "type": "float",
+    "description": "陪伴插件调用记忆 provider 的超时（秒）",
+    "default": 5
   }
 }

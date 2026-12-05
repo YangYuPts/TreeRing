@@ -83,6 +83,7 @@
 | D054 | 2026-12-05 | 章节故事：`GET /chapters/{id}/story` 用该章节可见事件（排除 deleted/merged）合成叙事，存 `story_views` 缓存；指纹 = 章节 id + 每个事件的 `id@updated_at`，指纹变才重写；`?refresh=true` 强制重写；模型失败退化为按时间连接标题；网页 `/chapter?id=` 展示故事与事件清单 | 用户要「AI 总结完善时间线和故事」；故事只是阅读视图，缓存可丢（P7），避免每次浏览都调模型 | 本次实现 |
 | D055 | 2026-12-05 | 首页改为**聊天式界面**（`/` → `chat.html`），原时间线页挪到 `/timeline`；新增 `chat_messages` 表与 `POST /chat/say`（一句话落 entry + 入队抽取 + 同步回应与至多一个追问）、`GET /chat/messages`、`POST /chat/open`（离开 6 小时后主动开场）；回应与追问由 `app/chat_engine.py` 一次生成，沿用 §7 缺口规则但不预排问题 | 用户要求「界面像在和一个朋友聊天一样，重点开发主动提问」；聊天降低记录门槛，AI 接话 + 单问比表单更自然；对话历史独立于 entries，事实仍只来自 entries | 本次实现 |
 | D056 | 2026-12-05 | `/chat/open` 增加**续问**：最后一条消息是助手且带未答问题（`_pending_question`）时，走 `compose_resume` 接着该问题问（响应 `resumed=true`），而不是重新开场；6 小时内仍不打扰；助手消息带问题即视为待答，用户答完（或收住）后自然消失 | 用户要求「离开切回来时，如果上次的话题还没问完，AI 可以接着问，而不是重新开场」；同一话题被打断后重开会让对话割裂，也会丢掉刚建立的情境 | 本次实现 |
+| D057 | 2026-12-05 | AstrBot 插件接入「我会永远陪着你」的 **external-memory-provider v1**：遍历 `get_all_stars()` 找 `astrbot_plugin_private_companion` → `star_cls.extension_api`，注册 `read/write` provider（前台回复、后台主动联系/日记共用），并开放 `treering_search_timeline` / `treering_remember` 两个 LLM 工具给其他插件；不改对方代码 | 用户要求直接接入陪伴插件实现主动提问，同时适配其他插件；这是对方公开的扩展契约，随其版本升级最稳；fork 或读对方数据库会耦合 | 本次实现 |
 
 ---
 

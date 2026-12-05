@@ -1,6 +1,6 @@
 name: astrbot_plugin_treering
 display_name: TreeRing 记忆
-desc: 把聊天消息记进 TreeRing 人生时间线，支持 /记 /查 /最近
-version: 0.1.0
+desc: 把聊天记进人生时间线；作为「我会永远陪着你」的外部记忆，让回复和主动联系带上你的过去
+version: 0.2.0
 author: YangYuPts
 repo: https://github.com/YangYuPts/TreeRing

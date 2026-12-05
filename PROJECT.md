@@ -955,8 +955,8 @@ services:
 - [x] Embedding 服务接入（开发期 Ollama qwen3-embedding:0.6b / 1024 维，8B 上线前再部署）
 - [x] 管道步骤 5（向量化）+ `scripts/reembed_all.py`
 - [x] `POST /search/semantic`（结果带上下文回放；上下文回放字段待补）
-- [ ] AstrBot 插件 MVP：随手记录 + 关键词/语义查询
-- [x] 冒烟测试 + 基础 pytest（62 条）；录制样本回归待做
+- [x] AstrBot 插件 MVP：随手记录 + 关键词/语义查询（v0.2.0 已装到服务器；含「我会永远陪着你」记忆桥）
+- [x] 冒烟测试 + 基础 pytest（75 条）；录制样本回归待做
 - [x] 回收站（软删除 + 自定义保留期 + 过期自动清理）
 
 **验收标准**：通过 AstrBot 在聊天窗口发一句话，时间线出现事件；能通过聊天查询“我上次提到 X 是什么时候”并得到带上下文的结果。
@@ -975,7 +975,7 @@ services:
 - [ ] 问题模板库（30–50 条）+ 话题选择算法
 - [x] `/chat/start` + `/chat/message`（记录后追问，见 §7）；`/topics/suggestions` 待做
 - [x] `/chat/say` + `/chat/messages` + `/chat/open`（聊天式记录与主动开场）
-- [ ] AstrBot 插件：主动提问推送
+- [ ] AstrBot 插件：主动提问推送（记忆桥已把追问线索接给「我会永远陪着你」，待后端上线后端到端验证）
 - [x] 网页版：对话页 + 时间线页 + 检索 + 设置页
 - [x] `/settings` 端点与主动提问触发策略
 

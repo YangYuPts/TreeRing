@@ -205,3 +205,9 @@ uv run python scripts/pack_astrbot_plugin.py   # 生成 dist/astrbot_plugin_tree
 
 在 AstrBot WebUI「插件」页上传 zip，配置里填 TreeRing 的 `base_url` 与 `AUTH_TOKEN` 即可。
 后端与 AstrBot 部署在同一台服务器的步骤见 `deploy/README.md`。
+
+插件同时会把自己注册成「我会永远陪着你」(astrbot_plugin_private_companion) 的外部记忆 provider：
+它回复你之前会按你的话检索时间线，主动联系、写日记、写梦境时也会带上你的过去；
+它产生的日记和主动消息会以 `astrbot` 来源写回 TreeRing。已安装的陪伴插件不用改配置，
+配置里 `/桥接` 可以查看连接状态。除此之外，插件还开放 `treering_search_timeline` 与
+`treering_remember` 两个 LLM 工具，其他会用工具的插件也能检索/记录时间线。
