@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TreeRing · 记录伙伴</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="chat-body">
+  <header class="topbar">
+    <div class="brand">
+      <span class="ring" aria-hidden="true"></span>
+      <h1>TreeRing</h1>
+      <span class="tagline">像朋友一样，聊聊你的人生</span>
+    </div>
+    <div class="auth">
+      <a class="back-link" href="/timeline" title="时间线">时间线</a>
+      <a class="back-link" href="/settings" title="模型设置">⚙ 设置</a>
+    </div>
+  </header>
+
+  <main class="chat-main">
+    <section id="messages" class="messages" aria-live="polite" aria-label="对话"></section>
+    <p id="chat-state" class="hint" role="status"></p>
+
+    <form id="composer" class="composer" autocomplete="off">
+      <textarea id="chat-input" rows="2"
+        placeholder="说说今天，或者任何想记下的事…（Enter 发送，Shift+Enter 换行）"></textarea>
+      <button id="chat-send" type="submit" class="primary">发送</button>
+    </form>
+  </main>
+
+  <dialog id="token-gate" class="editor">
+    <form method="dialog" id="token-form">
+      <h3>连接你的时间线</h3>
+      <p class="hint">第一次使用，输入服务端 .env 里的 AUTH_TOKEN。</p>
+      <input id="token-input" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
+      <div class="editor-actions">
+        <button type="submit" class="primary">连接</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/chat.js"></script>
+</body>
+</html>

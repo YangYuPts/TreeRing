@@ -1,4 +1,4 @@
-"""对话追问的请求模型（PROJECT.md §5.2 chat）。"""
+"""对话相关请求模型（PROJECT.md §5.2 chat）。"""
 
 from __future__ import annotations
 
@@ -17,3 +17,9 @@ class ChatMessage(BaseModel):
 class ChatClose(BaseModel):
     session_id: str = Field(min_length=1)
     reason: str | None = Field(default=None, max_length=200)
+
+
+class ChatSay(BaseModel):
+    """聊天式入口：一句话就是一条记录。"""
+
+    content: str = Field(min_length=1, max_length=5000)

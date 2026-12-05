@@ -1,15 +1,17 @@
-"""记录后追问：/api/v1/chat/start | message | close（PROJECT.md §5.2、§7）。"""
+"""聊天式记录与追问：say | messages | open | start | message | close（§5.2、§7）。"""
 
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
+from app import chat_engine
 from app.auth import require_token
 from app.errors import api_error
 from app.ids import uuid7
-from app.schemas.chat import ChatClose, ChatMessage, ChatStart
+from app.schemas.chat import ChatClose, ChatMessage, ChatSay, ChatStart
 from app.timeutil import now_iso
 from pipeline import followup
 
@@ -226,3 +228,126 @@ def _close(db, session_id: str, reason: str) -> None:
         (reason, now_iso(), session_id),
     )
     db.conn.commit()
+
+
+# --- 聊天式记录：一句话进来，AI 接住并主动追问 -------------------------------
+
+OPEN_AFTER_HOURS = 6  # 离开超过这么久，重新打开时才主动开场
+HISTORY_LIMIT = 40
+
+
+def _history(db, limit: int = HISTORY_LIMIT) -> list[dict]:
+    rows = db.conn.execute(
+        "SELECT * FROM chat_messages ORDER BY created_at DESC LIMIT ?", (limit,)
+    ).fetchall()
+    return [dict(row) for row in reversed(rows)]
+
+
+def _recent_events(db, limit: int = 10) -> list[dict]:
+    rows = db.conn.execute(
+        "SELECT * FROM events WHERE status NOT IN ('deleted', 'merged')"
+        " ORDER BY COALESCE(start_time, created_at) DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def _store_message(
+    db, role: str, content: str, question: dict | None = None, entry_id: str | None = None
+) -> None:
+    db.conn.execute(
+        "INSERT INTO chat_messages (id, role, content, question, entry_id, created_at)"
+        " VALUES (?,?,?,?,?,?)",
+        (
+            uuid7(),
+            role,
+            content,
+            json.dumps(question, ensure_ascii=False) if question else None,
+            entry_id,
+            now_iso(),
+        ),
+    )
+
+
+def _message_view(row) -> dict:
+    return {
+        "id": row["id"],
+        "role": row["role"],
+        "content": row["content"],
+        "question": json.loads(row["question"]) if row["question"] else None,
+        "entry_id": row["entry_id"],
+        "created_at": row["created_at"],
+    }
+
+
+def _last_message_at(db) -> datetime | None:
+    row = db.conn.execute(
+        "SELECT created_at FROM chat_messages ORDER BY created_at DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        return datetime.fromisoformat(row["created_at"])
+    except ValueError:
+        return None
+
+
+@router.post("/say")
+async def say(payload: ChatSay, request: Request) -> dict:
+    """聊天入口：落一条记录、入队抽取，并立即给出回应与追问。"""
+    db = request.app.state.db
+    worker = request.app.state.worker
+    content = payload.content.strip()
+    history = _history(db)
+    now = now_iso()
+    entry_id = uuid7()
+    db.conn.execute(
+        "INSERT INTO entries (id, content, created_at, source_channel, session_id,"
+        " device_id, metadata, deleted_at) VALUES (?,?,?,?,?,?,?,NULL)",
+        (entry_id, content, now, "web", None, None, None),
+    )
+    _store_message(db, "user", content, entry_id=entry_id)
+    db.conn.commit()
+    task_id = worker.enqueue(entry_id)
+
+    result = await chat_engine.compose_reply(
+        worker.provider, history, content, _recent_events(db)
+    )
+    _store_message(db, "assistant", result["reply"], result["question"])
+    db.conn.commit()
+    return {
+        "entry_id": entry_id,
+        "task_id": task_id,
+        "reply": result["reply"],
+        "question": result["question"],
+        "created_at": now_iso(),
+    }
+
+
+@router.get("/messages")
+def messages(request: Request, limit: int = Query(default=50, ge=1, le=200)) -> dict:
+    db = request.app.state.db
+    rows = db.conn.execute(
+        "SELECT * FROM chat_messages ORDER BY created_at DESC LIMIT ?", (limit,)
+    ).fetchall()
+    return {"messages": [_message_view(row) for row in reversed(rows)]}
+
+
+@router.post("/open")
+async def opening(request: Request) -> dict:
+    """用户重新打开应用时的主动开场；刚聊过则不打扰。"""
+    db = request.app.state.db
+    worker = request.app.state.worker
+    last = _last_message_at(db)
+    if last is not None:
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=UTC)
+        if datetime.now(UTC) - last < timedelta(hours=OPEN_AFTER_HOURS):
+            return {"greeting": None, "question": None, "recent": True}
+
+    result = await chat_engine.compose_opening(
+        worker.provider, _history(db), _recent_events(db)
+    )
+    _store_message(db, "assistant", result["greeting"], result["question"])
+    db.conn.commit()
+    return {"greeting": result["greeting"], "question": result["question"]}

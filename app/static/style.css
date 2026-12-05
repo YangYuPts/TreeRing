@@ -245,3 +245,82 @@ a.chapter:hover { border-color: var(--accent); color: var(--ink); }
 .confirm-delete { width: min(420px, 92vw); }
 .check-row { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 8px 0 2px; }
 .check-row input { width: 16px; height: 16px; }
+
+/* --- 聊天式首页 --- */
+body.chat-body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.chat-main {
+  flex: 1;
+  width: min(780px, 100%);
+  margin: 0 auto;
+  padding: 8px 16px 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 16px;
+  scroll-behavior: smooth;
+}
+.msg {
+  max-width: 78%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  line-height: 1.65;
+  font-size: 15px;
+}
+.msg p { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.msg.user {
+  align-self: flex-end;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-bottom-right-radius: 4px;
+}
+.msg.assistant {
+  align-self: flex-start;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-bottom-left-radius: 4px;
+}
+.msg-q {
+  margin-top: 8px !important;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-weight: 600;
+}
+.msg.user .msg-q { border-top-color: rgba(255, 255, 255, 0.35); }
+.msg time {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  opacity: 0.55;
+}
+.msg.typing p { letter-spacing: 3px; color: var(--muted); }
+.composer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  padding: 10px 0 18px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  position: sticky;
+  bottom: 0;
+}
+.composer textarea {
+  flex: 1;
+  resize: none;
+  min-height: 48px;
+  max-height: 160px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.composer button { height: 48px; padding: 0 22px; }
+#chat-state { min-height: 18px; margin: 0 0 4px; }

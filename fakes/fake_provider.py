@@ -79,6 +79,19 @@ class FakeProvider:
             )
         if step == "links":
             return json.dumps({"links": []}, ensure_ascii=False)
+        if step == "chat_reply":
+            return json.dumps(self._chat_reply(text), ensure_ascii=False)
+        if step == "chat_open":
+            return json.dumps(
+                {
+                    "greeting": "你回来了，最近有什么想记下来的吗？",
+                    "question": {
+                        "text": "上次之后，有什么新的事想说说吗？",
+                        "target": "after",
+                    },
+                },
+                ensure_ascii=False,
+            )
         if step == "merge":
             return json.dumps(
                 self._merge_answer(text), ensure_ascii=False
@@ -105,6 +118,21 @@ class FakeProvider:
             sentences.append(f"{when[:10]}，{rest}" if when else rest)
         narrative = "。".join(s.strip("。") for s in sentences) + "。"
         return {"title": chapter or "故事", "narrative": narrative}
+
+    def _chat_reply(self, text: str) -> dict:
+        """规则版聊天：接一句，再按内容问一个具体问题。"""
+        if any(word in text for word in ("不想说", "别问了", "不想聊")):
+            return {"reply": "好，那就先记着，想说了随时告诉我。", "question": None}
+        reply = "我记下了，谢谢你愿意说这些。"
+        if any(word in text for word in ("医院", "诊所", "住院")):
+            question = {"text": "是在哪家医院？", "target": "place"}
+        elif any(word in text for word in ("难受", "难过", "开心", "高兴", "紧张")):
+            question = {"text": "当时心里是什么感觉？", "target": "feeling"}
+        elif any(word in text for word in ("去年", "前年", "今年", "月", "号", "天")):
+            question = {"text": "后来呢？", "target": "after"}
+        else:
+            question = {"text": "这件事大概发生在什么时候？", "target": "time"}
+        return {"reply": reply, "question": question}
 
     @staticmethod
     def _user_text(messages: list[dict]) -> str:

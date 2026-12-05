@@ -483,12 +483,27 @@ topics  ──< topic_probes >── entries
 
 故事由章节里的事件合成，存 `story_views` 作缓存：事件改过或增删后指纹变化，下次访问自动重写；模型不可用时退化为「按时间把标题连起来」。
 
-#### 对话交互（chat）——记录后追问
+#### 对话交互（chat）——聊天式记录 + 记录后追问
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| POST | `/chat/say` | 聊天入口：`{content}` 落为 `entries` 并入队抽取，同步返回 AI 回应与至多一个追问 |
+| GET | `/chat/messages` | 对话历史（`?limit=1..200`，默认 50），聊天页加载时用 |
+| POST | `/chat/open` | 打开应用时主动开场：基于最近事件缺口或「后来呢」生成问候 + 一个问题；6 小时内聊过则返回空 |
 | POST | `/chat/start` | 传入 `entry_id`，基于该条记录的信息缺口生成追问；无缺口则直接收尾 |
 | POST | `/chat/message` | 回答当前问题（`{session_id, content}`）：内容写入 `entries` 并走抽取管道，返回下一问或收尾 |
 | POST | `/chat/close` | 关闭会话（`{session_id, reason?}`），记录停止原因 |
+
+**POST /chat/say 响应**
+```json
+{
+  "entry_id": "uuid",
+  "task_id": "task_...",
+  "reply": "我记下了，谢谢你愿意说这些。",
+  "question": { "text": "是在哪家医院？", "target": "place" },
+  "created_at": "2026-12-05T12:25:58.125+00:00"
+}
+```
+`question` 可为 `null`（信息已够或用户不想深聊）。`reply` 与 `question` 同时写入 `chat_messages`，聊天页刷新后仍可见。
 
 **POST /chat/start 请求体**
 ```json
@@ -709,8 +724,12 @@ def get_provider(config) -> AIProvider:
 
 ## 7. 记录后追问引擎
 
-### 7.1 触发：记录之后，而不是定时打扰
-用户提交一条记录、抽取完成后，引擎检查该记录形成的事件是否有**信息缺口**，由 AI 决定是否追问、问什么、以及是否该停。
+### 7.1 触发：聊天式入口 + 记录后追问
+网页首页是**聊天式界面**（`/`，`chat.html`）：用户像和朋友说话一样输入一段经历，`POST /chat/say` 先落一条 `entries` 并异步抽取，同时同步返回一句接话与**至多一个**追问（由 `app/chat_engine.py` 生成）。原时间线页在 `/timeline`。
+
+用户重新打开应用时，`POST /chat/open` 会基于最近事件的缺口、「后来呢」或还没聊过的人生阶段主动开场；6 小时内聊过则不打扰。
+
+除聊天入口外，抽取完成的记录仍会走 §7.3 的缺口判定生成 followup 会话（`/chat/start`），旧版时间线页会把它渲染成追问弹窗。
 
 不设「每天几点问你」的定时打扰；`/settings.proactive_trigger` 仅控制「打开软件时是否有待追问提醒」，默认 `on_open`。
 
@@ -945,6 +964,8 @@ services:
 ### 阶段二：主动提问与记忆增强
 
 - [x] 记录后追问引擎（缺口判定 + AI 决策 + 停止判据）
+- [x] 聊天式首页（`/`，一句话记录 + AI 接话与单问；`/timeline` 仍是时间线）
+- [x] 打开应用时的主动开场（`/chat/open`，6 小时内不重复打扰）
 - [x] 章节（时期 / 主题）+ 事件归属
 - [x] 叙事打磨（`story_views`）：章节故事生成、指纹缓存、网页章节页
 - [ ] 跨故事关联的确认 / 拒绝 UI
@@ -953,8 +974,9 @@ services:
 - [ ] 话题图谱初始化（参考 memoir 分类）
 - [ ] 问题模板库（30–50 条）+ 话题选择算法
 - [x] `/chat/start` + `/chat/message`（记录后追问，见 §7）；`/topics/suggestions` 待做
+- [x] `/chat/say` + `/chat/messages` + `/chat/open`（聊天式记录与主动开场）
 - [ ] AstrBot 插件：主动提问推送
-- [ ] 网页版：对话页 + 时间线页 + 检索页 + 设置页
+- [x] 网页版：对话页 + 时间线页 + 检索 + 设置页
 - [x] `/settings` 端点与主动提问触发策略
 
 **验收标准**：打开软件或通过 AstrBot 收到基于旧记录的具体提问；语义搜索返回带上下文的结果；触发策略可配置。
