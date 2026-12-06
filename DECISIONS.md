@@ -87,6 +87,7 @@
 | D058 | 2026-12-05 | 设置页 v2：模型服务改为「提供商列表」+「角色绑定」（参考 AstrBot）。每条提供商含 `id/kind/type/name/base_url/model/enabled/params/note`，可增删改；`roles.chat_primary` + `chat_fallbacks`（≤5）+ `embedding` 指向提供商；Key 按提供商写 `.env` 的 `TREERING_KEY_<ID>`（旧 `AI_API_KEY` 兜底，接口只回显末四位）；PATCH 即时重建调用链，维度变化自动重建向量表 | 用户要求「参考 AstrBot 结构，自定义范围更大」；单一「主/备/嵌入」三件套无法表达多级回退与多个嵌入模型；逐提供商 Key 避免换模型时互相覆盖 | 本次实现 |
 | D059 | 2026-12-06 | 启动兜底：`effective()` 迁移旧版 `primary/fallback/embedding` 时改用迁移出的角色，而不是环境默认角色；提供商/角色数据损坏或与默认值错配时记 warning 并回退（角色按提供商顺序重新推断），不让整个应用启动失败 | 旧库三件套 + `FAKE_AI=1` 混用会得到 `fake-chat` 角色配 `default-chat` 提供商，`normalize_roles` 抛错导致 uvicorn 启动失败；设置数据是可修复的配置，不应阻断服务 | 本次实现 |
 | D060 | 2026-12-06 | 供应商类型改为 `app/vendors.py` 预设表（16 种：DeepSeek/OpenAI/Anthropic/Gemini/Moonshot/百炼/智谱/硅基流动/OpenRouter/Groq/xAI/Mistral/Ollama/LM Studio/自定义兼容/假模型），每项带协议、默认 Base URL、常见模型；切换类型自动切换 Base URL；`POST /settings/models/available` 用表单里的类型/地址/Key 现场读取账号模型（OpenAI 兼容 `/models`、Ollama `/api/tags`、Anthropic `/v1/models`、Gemini `/v1beta/models`），设置页用下拉选择而不是手写；新增原生 `AnthropicProvider`（Messages API）与 `GeminiProvider`（generateContent/embedContent） | 用户要求「类型包含常见供应商、切换类型同时切换 baseurl、填 Key 后可读取可用模型让用户选择」；手填模型名易错且各网关模型集不同；原生协议无法用 OpenAI 兼容层覆盖 | 本次实现 |
+| D061 | 2026-12-06 | 设置页拆成「对话模型 / 嵌入模型」两块，各有独立添加入口；添加弹窗里用途由入口决定（弹窗内不再选用途），字段顺序改为 Base URL → API Key → 模型 | 用户要求「Key 输入框放到选模型下拉框前面」「嵌入模型和对话模型用两个不同区域和入口」；先填 Key 才能读模型，顺序应与之匹配；分区也减少把对话模型误配成嵌入 | 本次实现 |
 
 ---
 

@@ -92,9 +92,9 @@ uv run uvicorn app.main:app --port 8000 --reload
    ollama pull qwen3-embedding:0.6b
    ```
 2. 打开右上角 **⚙ 设置**（<http://127.0.0.1:8000/settings>）：
-   - 「模型服务」里已带两条默认项：`default-chat`（DeepSeek 对话）与 `default-embedding`（Ollama 嵌入），也可以点「添加提供商」建多条；
+   - 页面分成 **「对话模型」** 和 **「嵌入模型」** 两块，各有一个添加按钮，互不影响；每块里已带一条默认项（`default-chat` 用 DeepSeek，`default-embedding` 用 Ollama）；
    - 「类型」下拉里有常见供应商：DeepSeek、OpenAI、Anthropic Claude、Google Gemini、Moonshot、阿里百炼、智谱、硅基流动、OpenRouter、Groq、xAI、Mistral、Ollama、LM Studio 与自定义 OpenAI 兼容；**切换类型会自动填好该家的 Base URL**；
-   - 填好 Base URL 与 API Key 后点 **「读取模型」**，会用你的账号现场拉取可用模型并放进下拉框，选一个即可（本机 Ollama / LM Studio 不用 Key）；没有想要的模型时选「其它（手动输入）」；
+   - 填写顺序就是弹窗里的顺序：**Base URL → API Key → 读取模型**。填好 Key 后点「读取模型」，会用你的账号现场拉取可用模型并放进下拉框，选一个即可（本机 Ollama / LM Studio 不用 Key）；没有想要的模型时选「其它（手动输入）」；
    - 展开「高级参数」可改温度、最大 token、超时与自定义请求体（JSON）；
    - 保存后点该条的「测试」，确认对话或嵌入连通；
    - 在「角色绑定」里指定主对话、备用对话（可勾多条做多级回退）与嵌入模型；

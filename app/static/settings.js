@@ -224,26 +224,31 @@ function providerLabel(provider) {
 }
 
 function renderProviders() {
-  const list = $("#provider-list");
+  renderProviderGroup(
+    $("#chat-provider-list"),
+    "chat",
+    state.providers.filter((provider) => provider.kind === "chat"),
+  );
+  renderProviderGroup(
+    $("#embedding-provider-list"),
+    "embedding",
+    state.providers.filter((provider) => provider.kind === "embedding"),
+  );
+}
+
+function renderProviderGroup(list, kind, items) {
   list.innerHTML = "";
-  const groups = [
-    ["chat", "对话模型", state.providers.filter((p) => p.kind === "chat")],
-    ["embedding", "嵌入模型", state.providers.filter((p) => p.kind === "embedding")],
-  ];
-  for (const [kind, title, items] of groups) {
-    const heading = document.createElement("h3");
-    heading.className = "provider-group-title";
-    heading.textContent = `${title}（${items.length}）`;
-    list.appendChild(heading);
-    if (!items.length) {
-      const empty = document.createElement("p");
-      empty.className = "hint";
-      empty.textContent = kind === "chat" ? "还没有对话模型，点右上角添加。" : "还没有嵌入模型，语义检索会不可用。";
-      list.appendChild(empty);
-      continue;
-    }
-    for (const provider of items) list.appendChild(providerRow(provider, kind));
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent =
+      kind === "chat"
+        ? "还没有对话模型，点右上角「添加对话模型」。"
+        : "还没有嵌入模型，语义检索会不可用；点右上角「添加嵌入模型」。";
+    list.appendChild(empty);
+    return;
   }
+  for (const provider of items) list.appendChild(providerRow(provider, kind));
 }
 
 function providerRow(provider, kind) {
@@ -337,14 +342,21 @@ function fillSettings(cfg) {
 
 /* ---------- 提供商增删改 ---------- */
 
-function openDialog(provider) {
+function openDialog(provider, kind = "chat") {
+  const targetKind = provider ? provider.kind : kind;
   editingId = provider ? provider.id : null;
-  $("#provider-title").textContent = provider ? "编辑提供商" : "添加提供商";
+  $("#provider-title").textContent = `${provider ? "编辑" : "添加"}${
+    targetKind === "embedding" ? "嵌入模型" : "对话模型"
+  }`;
+  $("#provider-subtitle").textContent =
+    targetKind === "embedding"
+      ? "嵌入模型不参与对话，只负责把文字变成向量。"
+      : "对话模型用于聊天、追问与总结，可以配置多个做回退。";
   $("#p-id").value = provider ? provider.id : "";
   $("#p-id").disabled = Boolean(provider);
   $("#p-name").value = provider ? provider.name : "";
   $("#p-type").value = provider ? provider.type : "deepseek";
-  $("#p-kind").value = provider ? provider.kind : "chat";
+  $("#p-kind").value = targetKind;
   $("#p-base").value = provider ? provider.base_url : "";
   const vendor = vendorOf($("#p-type").value);
   populateModelOptions(modelsForVendor(vendor), provider ? provider.model : "");
@@ -368,12 +380,6 @@ function openDialog(provider) {
 function syncDialogFields() {
   const kind = $("#p-kind").value;
   $("#p-dim-field").hidden = kind !== "embedding";
-}
-
-function onKindChange() {
-  syncDialogFields();
-  const vendor = vendorOf($("#p-type").value);
-  populateModelOptions(modelsForVendor(vendor), modelValue());
 }
 
 function onTypeChange() {
@@ -564,11 +570,11 @@ function escapeHtml(text) {
 /* ---------- 绑定 ---------- */
 
 window.addEventListener("DOMContentLoaded", () => {
-  $("#add-provider").addEventListener("click", () => openDialog(null));
+  $("#add-chat-provider").addEventListener("click", () => openDialog(null, "chat"));
+  $("#add-embedding-provider").addEventListener("click", () => openDialog(null, "embedding"));
   $("#save").addEventListener("click", saveSettings);
   $("#test-chat").addEventListener("click", () => testPrimary("chat"));
   $("#test-embed").addEventListener("click", () => testPrimary("embedding"));
-  $("#p-kind").addEventListener("change", onKindChange);
   $("#p-type").addEventListener("change", onTypeChange);
   $("#p-model").addEventListener("change", () => {
     toggleCustomModel();

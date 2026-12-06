@@ -26,12 +26,23 @@
     <section class="card">
       <div class="card-head">
         <div>
-          <h2>模型服务</h2>
-          <p class="hint">可以添加任意多个模型服务：对话模型（主 + 多级备用）和嵌入模型。所有 AI 调用都从下面选。</p>
+          <h2>对话模型</h2>
+          <p class="hint">主对话与备用对话都从这里添加。可以添加多家，按「角色绑定」里的顺序回退。</p>
         </div>
-        <button id="add-provider" type="button" class="primary small">+ 添加提供商</button>
+        <button id="add-chat-provider" type="button" class="primary small">+ 添加对话模型</button>
       </div>
-      <div id="provider-list" class="provider-list"></div>
+      <div id="chat-provider-list" class="provider-list"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>嵌入模型</h2>
+          <p class="hint">语义检索与向量维度由这里决定；同一时间只用一个嵌入模型。</p>
+        </div>
+        <button id="add-embedding-provider" type="button" class="primary small">+ 添加嵌入模型</button>
+      </div>
+      <div id="embedding-provider-list" class="provider-list"></div>
     </section>
 
     <section class="card">
@@ -93,6 +104,7 @@
   <dialog id="provider-dialog" class="editor wide">
     <form id="provider-form" method="dialog">
       <h3 id="provider-title">添加提供商</h3>
+      <p id="provider-subtitle" class="hint"></p>
       <div class="form-grid">
         <label class="field">名称
           <input id="p-name" type="text" placeholder="例如：DeepSeek / 本机 Ollama">
@@ -103,25 +115,23 @@
         <label class="field">类型
           <select id="p-type"></select>
         </label>
-        <label class="field">用途
-          <select id="p-kind">
-            <option value="chat">对话</option>
-            <option value="embedding">嵌入</option>
-          </select>
-        </label>
+        <select id="p-kind" hidden>
+          <option value="chat">对话</option>
+          <option value="embedding">嵌入</option>
+        </select>
         <label class="field span-2">Base URL（切换类型会自动填默认地址，可改）
           <input id="p-base" type="text" placeholder="https://api.deepseek.com">
         </label>
-        <label class="field span-2">模型
+        <label class="field span-2">API Key（留空表示不修改；写入 .env，不入库；本机 Ollama / LM Studio 可留空）
+          <input id="p-key" type="password" autocomplete="off" placeholder="sk-... / 留空">
+        </label>
+        <label class="field span-2">模型（填好 Key 后点「读取模型」，从下拉里选）
           <span class="model-row">
             <select id="p-model"></select>
             <input id="p-model-custom" type="text" placeholder="手动填写模型 ID" hidden>
             <button id="p-fetch-models" type="button" class="small">读取模型</button>
           </span>
           <span id="p-model-status" class="hint"></span>
-        </label>
-        <label class="field span-2">API Key（留空表示不修改；写入 .env，不入库；本机 Ollama / LM Studio 可留空）
-          <input id="p-key" type="password" autocomplete="off" placeholder="sk-... / 留空">
         </label>
         <label class="field" id="p-dim-field" hidden>向量维度
           <input id="p-dim" type="number" min="8" max="16384" placeholder="1024">
