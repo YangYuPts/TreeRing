@@ -51,3 +51,51 @@ def test_invalid_cursor(client):
     response = client.get("/api/v1/timeline?cursor=%%%", headers=HEADERS)
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_cursor"
+
+
+def test_timeline_year_filter(client):
+    _seed(client, "2021年6月大学毕业")
+    _seed(client, "2023年9月搬到杭州")
+
+    data = client.get("/api/v1/timeline?year=2021", headers=HEADERS).json()
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    assert data["items"][0]["start_time"].startswith("2021")
+
+    other = client.get("/api/v1/timeline?year=2022", headers=HEADERS).json()
+    assert other["total"] == 0
+    assert other["items"] == []
+
+
+def test_timeline_chapter_filter(client):
+    _seed(client, "去年冬天我妈住院那阵子，我每天下班都往医院跑")
+
+    chapters = client.get("/api/v1/chapters", headers=HEADERS).json()["chapters"]
+    theme = next(item for item in chapters if item["name"] == "健康")
+    data = client.get(
+        f"/api/v1/timeline?chapter_id={theme['id']}", headers=HEADERS
+    ).json()
+    assert data["total"] == 1
+    assert data["items"][0]["title"].startswith("去年冬天")
+    assert data["filters"]["chapter_id"] == theme["id"]
+
+
+def test_timeline_entity_filter(client):
+    _seed(client, "去年冬天我妈住院那阵子，我每天下班都往医院跑")
+
+    event_id = client.get("/api/v1/timeline", headers=HEADERS).json()["items"][0][
+        "event_id"
+    ]
+    event = client.get(f"/api/v1/events/{event_id}", headers=HEADERS).json()
+    mother = next(item for item in event["entities"] if item["name"] == "母亲")
+
+    data = client.get(
+        f"/api/v1/timeline?entity_id={mother['id']}", headers=HEADERS
+    ).json()
+    assert data["total"] == 1
+    assert data["items"][0]["event_id"] == event_id
+
+    empty = client.get(
+        "/api/v1/timeline?entity_id=does-not-exist", headers=HEADERS
+    ).json()
+    assert empty["total"] == 0

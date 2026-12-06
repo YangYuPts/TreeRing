@@ -64,6 +64,16 @@
         <h2>全部记录</h2>
         <span id="timeline-count" class="hint"></span>
       </div>
+      <div id="filters" class="filters" hidden>
+        <div id="year-chips" class="year-chips" role="group" aria-label="按年份跳转"></div>
+        <label class="filter-field">章节
+          <select id="chapter-filter">
+            <option value="">全部章节</option>
+          </select>
+        </label>
+        <button id="entity-filter" type="button" class="chip-filter" title="取消实体筛选" hidden></button>
+        <button id="clear-filters" type="button" class="ghost small" hidden>清除筛选</button>
+      </div>
       <ol id="items" class="items timeline-items"></ol>
       <p id="empty" class="empty" hidden>还没有记录。写下第一件小事吧。</p>
       <div id="sentinel" class="sentinel" hidden><span class="spinner" aria-hidden="true"></span></div>

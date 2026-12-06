@@ -12,6 +12,8 @@ const state = {
   total: 0,
   chapters: [],
   chapterKind: "all",
+  years: [],
+  filters: { year: null, chapter_id: "", entity_id: "", entity_name: "" },
   detail: null, // 抽屉里正在看的事件
 };
 
@@ -113,7 +115,124 @@ function renderHero(data) {
   }
   if (data.updated_at) parts.push(`最近更新 ${relDate(data.updated_at)}`);
   $("hero-meta").textContent = parts.join(" · ");
-  $("timeline-count").textContent = total ? `${total} 件` : "";
+  if (filtersActive()) {
+    const labels = activeFilterLabels();
+    $("timeline-count").textContent = `筛选中 · ${labels.join(" / ")} · ${total} 件`;
+  } else {
+    $("timeline-count").textContent = total ? `${total} 件` : "";
+  }
+}
+
+/* ---------- 筛选 ---------- */
+
+function filtersActive() {
+  return Boolean(
+    state.filters.year || state.filters.chapter_id || state.filters.entity_id,
+  );
+}
+
+function activeFilterLabels() {
+  const labels = [];
+  if (state.filters.year) labels.push(`${state.filters.year} 年`);
+  if (state.filters.chapter_id) {
+    const chapter = state.chapters.find(
+      (item) => item.id === state.filters.chapter_id,
+    );
+    labels.push(chapter ? chapter.name : "章节");
+  }
+  if (state.filters.entity_id) labels.push(state.filters.entity_name || "实体");
+  return labels;
+}
+
+function renderYearChips() {
+  const box = $("year-chips");
+  box.textContent = "";
+  const all = document.createElement("button");
+  all.type = "button";
+  all.className = "chip year-chip" + (state.filters.year ? "" : " active");
+  all.textContent = "全部";
+  all.addEventListener("click", () => {
+    if (state.filters.year === null) return;
+    state.filters.year = null;
+    loadTimeline(true);
+  });
+  box.appendChild(all);
+  for (const year of state.years) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className =
+      "chip year-chip" + (state.filters.year === year ? " active" : "");
+    button.textContent = String(year);
+    button.addEventListener("click", () => {
+      state.filters.year = state.filters.year === year ? null : year;
+      loadTimeline(true);
+    });
+    box.appendChild(button);
+  }
+}
+
+function populateChapterFilter() {
+  const select = $("chapter-filter");
+  const current = state.filters.chapter_id;
+  select.textContent = "";
+  const all = document.createElement("option");
+  all.value = "";
+  all.textContent = "全部章节";
+  select.appendChild(all);
+  for (const kind of ["period", "theme"]) {
+    const group = document.createElement("optgroup");
+    group.label = kind === "period" ? "时期" : "主题";
+    for (const chapter of state.chapters.filter((c) => c.kind === kind)) {
+      const option = document.createElement("option");
+      option.value = chapter.id;
+      option.textContent = chapter.name;
+      group.appendChild(option);
+    }
+    if (group.childNodes.length) select.appendChild(group);
+  }
+  select.value = current;
+}
+
+function renderFilterBar() {
+  const bar = $("filters");
+  const visible =
+    state.years.length > 0 ||
+    state.chapters.length > 0 ||
+    state.filters.entity_id;
+  bar.hidden = !visible;
+  renderYearChips();
+  $("chapter-filter").value = state.filters.chapter_id;
+  const entityButton = $("entity-filter");
+  if (state.filters.entity_id) {
+    entityButton.hidden = false;
+    entityButton.textContent = `涉及：${state.filters.entity_name} ×`;
+  } else {
+    entityButton.hidden = true;
+  }
+  $("clear-filters").hidden = !filtersActive();
+}
+
+function selectYear(year) {
+  state.filters.year = year;
+  loadTimeline(true);
+}
+
+function selectChapter(chapterId) {
+  state.filters.chapter_id = chapterId;
+  loadTimeline(true);
+}
+
+function selectEntity(entityId, entityName) {
+  state.filters.entity_id = entityId;
+  state.filters.entity_name = entityName;
+  closeDrawer();
+  loadTimeline(true);
+}
+
+function clearFilters() {
+  state.filters = { year: null, chapter_id: "", entity_id: "", entity_name: "" };
+  $("chapter-filter").value = "";
+  loadTimeline(true);
 }
 
 /* ---------- 时间线 ---------- */
@@ -191,6 +310,11 @@ function renderTimeline() {
     list.appendChild(itemNode(item));
   }
   $("empty").hidden = state.items.length > 0;
+  if (!state.items.length) {
+    $("empty").textContent = filtersActive()
+      ? "这个筛选条件下还没有记录，换个年份或章节看看。"
+      : "还没有记录。写下第一件小事吧。";
+  }
   $("sentinel").hidden = !state.hasMore;
 }
 
@@ -213,13 +337,28 @@ async function loadTimeline(reset = false) {
   try {
     const params = new URLSearchParams({ limit: "40" });
     if (state.cursor) params.set("cursor", state.cursor);
+    if (state.filters.year) params.set("year", String(state.filters.year));
+    if (state.filters.chapter_id) {
+      params.set("chapter_id", state.filters.chapter_id);
+    }
+    if (state.filters.entity_id) params.set("entity_id", state.filters.entity_id);
     const data = await api(`/api/v1/timeline?${params.toString()}`);
     state.items = state.items.concat(data.items);
     state.cursor = data.next_cursor;
     state.hasMore = Boolean(data.next_cursor);
     state.total = data.total ?? state.items.length;
+    if (!filtersActive() && data.range && data.range.oldest && data.range.newest) {
+      const newestYear = Number(data.range.newest.slice(0, 4));
+      const oldestYear = Number(data.range.oldest.slice(0, 4));
+      const years = [];
+      for (let year = newestYear; year >= oldestYear && years.length < 80; year -= 1) {
+        years.push(year);
+      }
+      state.years = years;
+    }
     renderTimeline();
     renderHero(data);
+    renderFilterBar();
     setStatus("");
   } catch (error) {
     setStatus(error.message, true);
@@ -282,7 +421,9 @@ async function loadChapters() {
   try {
     const data = await api("/api/v1/chapters");
     state.chapters = data.chapters || [];
+    populateChapterFilter();
     renderChapters();
+    renderFilterBar();
   } catch (error) {
     // 章节是增强视图：失败不打断时间线
   }
@@ -316,7 +457,16 @@ async function openDrawer(eventId) {
 
 function renderDrawer(event) {
   const body = $("drawer-body");
-  const entities = (event.entities || []).map((e) => e.name).join("、");
+  const entityChips = (event.entities || [])
+    .map(
+      (entity) =>
+        `<button type="button" class="chip entity-chip"` +
+        ` data-entity-id="${escapeHtml(entity.id)}"` +
+        ` data-entity-name="${escapeHtml(entity.name)}"` +
+        ` title="只看和「${escapeHtml(entity.name)}」有关的记录">` +
+        `${escapeHtml(entity.name)}</button>`,
+    )
+    .join("");
   const chapters = (event.chapters || [])
     .map((c) => `<a class="chapter ${c.kind}" href="/chapter?id=${encodeURIComponent(c.id)}">${escapeHtml(c.name)}</a>`)
     .join("");
@@ -332,7 +482,7 @@ function renderDrawer(event) {
     ${event.description ? `<p class="drawer-summary">${escapeHtml(event.description)}</p>` : ""}
     <div class="drawer-chips">${chapters}</div>
     <dl class="drawer-facts">
-      ${entities ? `<div><dt>涉及</dt><dd>${escapeHtml(entities)}</dd></div>` : ""}
+      ${entityChips ? `<div><dt>涉及</dt><dd class="entity-chips">${entityChips}</dd></div>` : ""}
       <div><dt>精度</dt><dd>${escapeHtml(event.time_precision || "unknown")}</dd></div>
       <div><dt>修正</dt><dd>${event.revision || 1} 版 · 历史 ${(event.revisions || []).length} 条</dd></div>
     </dl>
@@ -344,6 +494,11 @@ function renderDrawer(event) {
       <button id="drawer-delete" type="button" class="ghost danger">删除</button>
     </div>
   `;
+  for (const button of body.querySelectorAll(".entity-chip")) {
+    button.addEventListener("click", () => {
+      selectEntity(button.dataset.entityId, button.dataset.entityName);
+    });
+  }
   $("drawer-edit").addEventListener("click", () => {
     closeDrawer();
     openEditor(event);
@@ -659,6 +814,15 @@ function init() {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") submitEntry();
   });
   $("refresh").addEventListener("click", refreshAll);
+  $("chapter-filter").addEventListener("change", (event) => {
+    selectChapter(event.target.value);
+  });
+  $("entity-filter").addEventListener("click", () => {
+    state.filters.entity_id = "";
+    state.filters.entity_name = "";
+    loadTimeline(true);
+  });
+  $("clear-filters").addEventListener("click", clearFilters);
   $("open-search").addEventListener("click", () => {
     $("search-panel").hidden = false;
     $("search-input").focus();

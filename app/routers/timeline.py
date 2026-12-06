@@ -44,6 +44,34 @@ def _decode_cursor(cursor: str) -> tuple[str, str]:
         raise api_error(400, "invalid_cursor", "cursor 无效") from exc
 
 
+def _filters(
+    year: int | None, chapter_id: str | None, entity_id: str | None
+) -> tuple[list[str], list]:
+    """筛选条件：年份（UTC 边界）、章节归属、实体关联。"""
+
+    clauses: list[str] = []
+    params: list = []
+    if year is not None:
+        clauses.append("e.start_time >= ? AND e.start_time < ?")
+        params.extend(
+            [
+                f"{year:04d}-01-01T00:00:00+00:00",
+                f"{year + 1:04d}-01-01T00:00:00+00:00",
+            ]
+        )
+    if chapter_id:
+        clauses.append(
+            "e.id IN (SELECT event_id FROM event_chapters WHERE chapter_id = ?)"
+        )
+        params.append(chapter_id)
+    if entity_id:
+        clauses.append(
+            "e.id IN (SELECT event_id FROM event_entities WHERE entity_id = ?)"
+        )
+        params.append(entity_id)
+    return clauses, params
+
+
 def _item(row, chapter_map: dict[str, list[dict]]) -> dict:
     names = row["entity_names"]
     description = row["description"] or ""
@@ -64,10 +92,16 @@ def timeline(
     order: Annotated[Literal["desc", "asc"], Query()] = "desc",
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    year: Annotated[int | None, Query(ge=1900, le=2200)] = None,
+    chapter_id: str | None = None,
+    entity_id: str | None = None,
 ) -> dict:
     db = request.app.state.db
+    clauses, filter_params = _filters(year, chapter_id, entity_id)
     sql = _ITEM_SQL
-    params: list = []
+    params: list = list(filter_params)
+    if clauses:
+        sql += " AND " + " AND ".join(clauses)
     if cursor:
         start_time, event_id = _decode_cursor(cursor)
         operator = "<" if order == "desc" else ">"
@@ -88,17 +122,25 @@ def timeline(
     chapter_map = chapters.for_events(
         db.conn, [row["event_id"] for row in rows]
     )
-    overview = db.conn.execute(
+    overview_sql = (
         "SELECT COUNT(*) AS total, MIN(e.start_time) AS oldest,"
         " MAX(e.start_time) AS newest, MAX(e.updated_at) AS updated"
         " FROM events e WHERE e.status NOT IN ('deleted', 'merged')"
-    ).fetchone()
+    )
+    if clauses:
+        overview_sql += " AND " + " AND ".join(clauses)
+    overview = db.conn.execute(overview_sql, filter_params).fetchone()
     return {
         "items": [_item(row, chapter_map) for row in rows],
         "next_cursor": next_cursor,
         "total": overview["total"],
         "range": {"oldest": overview["oldest"], "newest": overview["newest"]},
         "updated_at": overview["updated"],
+        "filters": {
+            "year": year,
+            "chapter_id": chapter_id,
+            "entity_id": entity_id,
+        },
     }
 
 

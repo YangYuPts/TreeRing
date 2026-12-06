@@ -450,8 +450,10 @@ topics  ──< topic_probes >── entries
 #### 时间线（timeline）
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/timeline` | 时间线视图（`?order=desc&cursor=&limit=`） |
+| GET | `/timeline` | 时间线视图（`?order=desc&cursor=&limit=&year=&chapter_id=&entity_id=`） |
 | GET | `/timeline/range` | 指定时间段（`?from=&to=`） |
+
+`year`（UTC 年份）、`chapter_id`、`entity_id` 三个筛选可组合，作用于分页与 `total/range` 统计；响应用 `filters` 回显当前筛选条件。
 
 **GET /timeline 响应**
 ```json
@@ -473,7 +475,8 @@ topics  ──< topic_probes >── entries
   "next_cursor": "cursor_xxx",
   "total": 37,
   "range": { "oldest": "2019-03-01T00:00:00+00:00", "newest": "2025-12-01T00:00:00+00:00" },
-  "updated_at": "2025-12-03T08:00:00+00:00"
+  "updated_at": "2025-12-03T08:00:00+00:00",
+  "filters": { "year": 2025, "chapter_id": "uuid", "entity_id": null }
 }
 ```
 `total/range/updated_at` 供页面做概览（共多少件、覆盖哪些年、最近更新），与分页无关，每次请求都返回全量统计。
