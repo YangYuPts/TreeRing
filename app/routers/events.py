@@ -1,8 +1,9 @@
-"""事件接口：列表、详情、用户修正（P3 快照）、上下文。"""
+"""事件接口：列表、详情、用户修正（P3 快照）、上下文、软删除。"""
 
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
 from typing import Annotated
 
@@ -10,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app import chapters
 from app.auth import require_token
+from app.dbaccess import read_conn
 from app.errors import api_error
 from app.schemas.events import EventPatch
 from app.timeutil import now_iso, to_utc_iso
@@ -27,8 +29,8 @@ def _event_dict(row) -> dict:
     return dict(row)
 
 
-def _fetch_event(db, event_id: str):
-    row = db.conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+def _fetch_event(conn, event_id: str):
+    row = conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
     if row is None or row["status"] == "deleted":
         raise api_error(404, "not_found", "事件不存在")
     return row
@@ -36,7 +38,7 @@ def _fetch_event(db, event_id: str):
 
 @router.get("")
 def list_events(
-    request: Request,
+    conn: Annotated[sqlite3.Connection, Depends(read_conn)],
     start_after: str | None = None,
     start_before: str | None = None,
     entity_id: str | None = None,
@@ -44,7 +46,6 @@ def list_events(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    db = request.app.state.db
     clauses = ["1=1"]
     params: list = []
     if start_after:
@@ -65,10 +66,10 @@ def list_events(
         clauses.append("e.status NOT IN ('deleted', 'merged')")
 
     where = " AND ".join(clauses)
-    total = db.conn.execute(
+    total = conn.execute(
         f"SELECT COUNT(*) FROM events e WHERE {where}", params
     ).fetchone()[0]
-    rows = db.conn.execute(
+    rows = conn.execute(
         f"SELECT e.* FROM events e WHERE {where}"
         " ORDER BY e.start_time DESC NULLS LAST, e.id DESC LIMIT ? OFFSET ?",
         [*params, limit, offset],
@@ -77,12 +78,13 @@ def list_events(
 
 
 @router.get("/{event_id}")
-def get_event(event_id: str, request: Request) -> dict:
-    db = request.app.state.db
-    row = _fetch_event(db, event_id)
+def get_event(
+    event_id: str, conn: Annotated[sqlite3.Connection, Depends(read_conn)]
+) -> dict:
+    row = _fetch_event(conn, event_id)
     entries = [
         dict(r)
-        for r in db.conn.execute(
+        for r in conn.execute(
             "SELECT en.* FROM entries en"
             " JOIN event_entries ee ON ee.entry_id = en.id"
             " WHERE ee.event_id = ? ORDER BY en.created_at",
@@ -91,7 +93,7 @@ def get_event(event_id: str, request: Request) -> dict:
     ]
     entities = [
         dict(r)
-        for r in db.conn.execute(
+        for r in conn.execute(
             "SELECT et.*, ee.role FROM entities et"
             " JOIN event_entities ee ON ee.entity_id = et.id"
             " WHERE ee.event_id = ?",
@@ -100,7 +102,7 @@ def get_event(event_id: str, request: Request) -> dict:
     ]
     revisions = [
         {**dict(r), "snapshot": json.loads(r["snapshot"])}
-        for r in db.conn.execute(
+        for r in conn.execute(
             "SELECT * FROM event_revisions WHERE event_id = ?"
             " ORDER BY created_at DESC",
             (event_id,),
@@ -111,61 +113,62 @@ def get_event(event_id: str, request: Request) -> dict:
         "entries": entries,
         "entities": entities,
         "revisions": revisions,
-        "chapters": chapters.for_events(db.conn, [event_id]).get(event_id, []),
+        "chapters": chapters.for_events(conn, [event_id]).get(event_id, []),
     }
 
 
 @router.patch("/{event_id}")
 def patch_event(event_id: str, body: EventPatch, request: Request) -> dict:
     db = request.app.state.db
-    row = _fetch_event(db, event_id)
     changes = body.model_dump(exclude_unset=True)
-    if not changes:
-        return _event_dict(row)
-
     for field in _TIME_FIELDS & changes.keys():
         if changes[field] is not None:
             changes[field] = to_utc_iso(changes[field])
-    # 用户修正默认标记 user_edited（P3）
-    changes.setdefault("status", "user_edited")
-
-    db.conn.execute(
-        "INSERT INTO event_revisions (id, event_id, snapshot, changed_by,"
-        " created_at) VALUES (?, ?, ?, 'user', ?)",
-        (
-            uuid.uuid4().hex,
-            event_id,
-            json.dumps(_event_dict(row), ensure_ascii=False),
-            now_iso(),
-        ),
-    )
-
-    sets = ", ".join(f"{field} = ?" for field in changes)
-    db.conn.execute(
-        f"UPDATE events SET {sets}, revision = revision + 1, updated_at = ?"
-        " WHERE id = ?",
-        [*changes.values(), now_iso(), event_id],
-    )
-    db.conn.commit()
-    return _event_dict(_fetch_event(db, event_id))
+    with db.write(immediate=True) as conn:
+        row = _fetch_event(conn, event_id)
+        if not changes:
+            return _event_dict(row)
+        # 用户修正默认标记 user_edited（P3）
+        changes.setdefault("status", "user_edited")
+        conn.execute(
+            "INSERT INTO event_revisions (id, event_id, snapshot, changed_by,"
+            " created_at) VALUES (?, ?, ?, 'user', ?)",
+            (
+                uuid.uuid4().hex,
+                event_id,
+                json.dumps(_event_dict(row), ensure_ascii=False),
+                now_iso(),
+            ),
+        )
+        sets = ", ".join(f"{field} = ?" for field in changes)
+        conn.execute(
+            f"UPDATE events SET {sets}, revision = revision + 1, updated_at = ?"
+            " WHERE id = ?",
+            [*changes.values(), now_iso(), event_id],
+        )
+        # 时间/状态变化后重算章节归属（P0）
+        chapters.recompute(conn, event_id)
+    with db.read() as read:
+        return _event_dict(_fetch_event(read, event_id))
 
 
 @router.get("/{event_id}/context")
-def event_context(event_id: str, request: Request) -> dict:
-    db = request.app.state.db
-    current = _fetch_event(db, event_id)
+def event_context(
+    event_id: str, conn: Annotated[sqlite3.Connection, Depends(read_conn)]
+) -> dict:
+    current = _fetch_event(conn, event_id)
     start = current["start_time"]
 
     previous = None
     following = None
     if start is not None:
-        previous = db.conn.execute(
+        previous = conn.execute(
             "SELECT * FROM events WHERE status NOT IN ('deleted', 'merged')"
             " AND start_time IS NOT NULL AND (start_time, id) < (?, ?)"
             " ORDER BY start_time DESC, id DESC LIMIT 1",
             (start, event_id),
         ).fetchone()
-        following = db.conn.execute(
+        following = conn.execute(
             "SELECT * FROM events WHERE status NOT IN ('deleted', 'merged')"
             " AND start_time IS NOT NULL AND (start_time, id) > (?, ?)"
             " ORDER BY start_time ASC, id ASC LIMIT 1",
@@ -182,15 +185,15 @@ def event_context(event_id: str, request: Request) -> dict:
 def delete_event(event_id: str, request: Request) -> dict:
     """软删除事件：从时间线、章节、语义检索里消失，原始记录仍保留。"""
     db = request.app.state.db
-    _fetch_event(db, event_id)
     now = now_iso()
-    db.conn.execute(
-        "UPDATE events SET status = 'deleted', deleted_at = ?, updated_at = ?"
-        " WHERE id = ?",
-        (now, now, event_id),
-    )
-    db.conn.execute("DELETE FROM event_chapters WHERE event_id = ?", (event_id,))
-    if db.vector_enabled:
-        db.conn.execute("DELETE FROM vec_events WHERE event_id = ?", (event_id,))
-    db.conn.commit()
+    with db.write(immediate=True) as conn:
+        _fetch_event(conn, event_id)
+        conn.execute(
+            "UPDATE events SET status = 'deleted', deleted_at = ?, updated_at = ?"
+            " WHERE id = ?",
+            (now, now, event_id),
+        )
+        conn.execute("DELETE FROM event_chapters WHERE event_id = ?", (event_id,))
+        if db.vector_enabled:
+            conn.execute("DELETE FROM vec_events WHERE event_id = ?", (event_id,))
     return {"event_id": event_id, "status": "deleted"}

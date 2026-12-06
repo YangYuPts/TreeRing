@@ -337,6 +337,7 @@ function fillSettings(cfg) {
   $("#proactive-trigger").value = (cfg.proactive && cfg.proactive.trigger) || "on_open";
   $("#proactive-limit").value = (cfg.proactive && cfg.proactive.limit) || 1;
   $("#confirm-delete-pref").checked = Boolean(cfg.ui && cfg.ui.confirm_delete);
+  $("#timezone").value = (cfg.ui && cfg.ui.timezone) || "Asia/Shanghai";
   $("#trash-days").value = (cfg.trash && cfg.trash.retention_days) ?? 30;
 }
 
@@ -531,7 +532,10 @@ async function saveSettings() {
       limit: Number($("#proactive-limit").value) || 1,
     },
     trash: { retention_days: Number($("#trash-days").value) || 0 },
-    ui: { confirm_delete: $("#confirm-delete-pref").checked },
+    ui: {
+      confirm_delete: $("#confirm-delete-pref").checked,
+      timezone: $("#timezone").value.trim() || "Asia/Shanghai",
+    },
   };
   try {
     status("保存中…");

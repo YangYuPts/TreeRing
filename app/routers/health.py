@@ -13,5 +13,6 @@ router = APIRouter(tags=["health"])
 @router.get("/healthz")
 def healthz(request: Request) -> dict[str, str]:
     db = request.app.state.db
-    db.conn.execute("SELECT 1")
+    with db.read() as conn:
+        conn.execute("SELECT 1")
     return {"status": "ok", "name": "treering", "version": __version__}

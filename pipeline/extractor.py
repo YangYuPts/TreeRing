@@ -89,12 +89,31 @@ async def parse_time(provider: AIProvider, content: str, created_at: str) -> lis
     return candidates if isinstance(candidates, list) else []
 
 
+def _time_hints(times: list[dict]) -> str:
+    """把时间解析结果变成抽取提示，避免模型只靠 time_index 猜。"""
+    if not times:
+        return "（没有解析出时间）"
+    lines: list[str] = []
+    for index, item in enumerate(times):
+        start = item.get("start_time") or "未知"
+        precision = item.get("time_precision") or "unknown"
+        raw = item.get("time_raw") or ""
+        lines.append(f"[{index}] {start}（精度：{precision}）{raw}".rstrip())
+    return "\n".join(lines)
+
+
 async def extract_events(
     provider: AIProvider, content: str, times: list[dict]
 ) -> list[dict]:
     messages = [
         {"role": "system", "content": EVENT_PROMPT},
-        {"role": "user", "content": f"原文：{content}"},
+        {
+            "role": "user",
+            "content": (
+                "已解析的时间线索（time_index 指向这里，start_time 以它为准）：\n"
+                f"{_time_hints(times)}\n\n原文：{content}"
+            ),
+        },
     ]
     raw = await provider.complete(messages, step="extract")
     try:

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app import __version__
 from app.auth import require_token
+from models.vector import stats
 
 router = APIRouter(
     prefix="/api/v1",
@@ -18,19 +19,28 @@ router = APIRouter(
 def meta(request: Request) -> dict:
     cfg = request.app.state.store.effective()
     db = request.app.state.db
-    primary = cfg.get("primary") or {}
-    embedding = cfg.get("embedding") or {}
+    roles = cfg.get("roles") or {}
+    providers = {p["id"]: p for p in cfg.get("providers") or []}
+    chat = providers.get(roles.get("chat_primary")) or {}
+    embedding = providers.get(roles.get("embedding")) or {}
+    with db.read() as conn:
+        vector_stats = stats(conn, db.embed_model, db.embed_dim)
     return {
         "name": "treering",
         "version": __version__,
+        "timezone": (cfg.get("ui") or {}).get("timezone"),
         "ai": {
-            "provider": primary.get("provider"),
-            "model": primary.get("model") or None,
+            "provider": chat.get("id"),
+            "type": chat.get("type"),
+            "model": chat.get("model") or None,
+            "fallbacks": roles.get("chat_fallbacks") or [],
         },
         "embedding": {
-            "provider": embedding.get("provider"),
+            "provider": embedding.get("id"),
+            "type": embedding.get("type"),
             "model": embedding.get("model") or None,
             "dim": embedding.get("dim"),
         },
         "vector_enabled": bool(getattr(db, "vector_enabled", False)),
+        "vectors": vector_stats,
     }

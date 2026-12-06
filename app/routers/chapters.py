@@ -38,7 +38,8 @@ def list_chapters(
         sql += " WHERE c.kind = ?"
         params.append(kind)
     sql += " ORDER BY c.kind, c.time_start DESC"
-    rows = db.conn.execute(sql, params).fetchall()
+    with db.read() as conn:
+        rows = conn.execute(sql, params).fetchall()
     return {
         "chapters": [
             {
@@ -73,18 +74,19 @@ async def chapter_story(
 @router.get("/{chapter_id}")
 def get_chapter(chapter_id: str, request: Request) -> dict:
     db = request.app.state.db
-    row = db.conn.execute(
-        "SELECT * FROM chapters WHERE id = ?", (chapter_id,)
-    ).fetchone()
-    if row is None:
-        raise api_error(404, "not_found", "章节不存在")
-    events = db.conn.execute(
-        "SELECT e.id, e.title, e.description, e.start_time, e.time_precision,"
-        " e.status FROM events e JOIN event_chapters ec ON ec.event_id = e.id"
-        " WHERE ec.chapter_id = ? AND e.status != 'deleted'"
-        " ORDER BY e.start_time ASC",
-        (chapter_id,),
-    ).fetchall()
+    with db.read() as conn:
+        row = conn.execute(
+            "SELECT * FROM chapters WHERE id = ?", (chapter_id,)
+        ).fetchone()
+        if row is None:
+            raise api_error(404, "not_found", "章节不存在")
+        events = conn.execute(
+            "SELECT e.id, e.title, e.description, e.start_time, e.time_precision,"
+            " e.status FROM events e JOIN event_chapters ec ON ec.event_id = e.id"
+            " WHERE ec.chapter_id = ? AND e.status NOT IN ('deleted', 'merged')"
+            " ORDER BY e.start_time ASC",
+            (chapter_id,),
+        ).fetchall()
     return {
         "id": row["id"],
         "kind": row["kind"],

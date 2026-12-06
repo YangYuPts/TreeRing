@@ -1,4 +1,4 @@
-"""异步任务查询（202 响应里的 task_id 对应此端点）。"""
+"""异步任务查询与手动重试（202 响应里的 task_id 对应此端点）。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,14 @@ router = APIRouter(
 @router.get("/{task_id}")
 def get_task(task_id: str, request: Request) -> dict:
     task = request.app.state.worker.get_task(task_id)
+    if task is None:
+        raise api_error(404, "not_found", "任务不存在")
+    return task
+
+
+@router.post("/{task_id}/retry")
+def retry_task(task_id: str, request: Request) -> dict:
+    task = request.app.state.worker.retry(task_id)
     if task is None:
         raise api_error(404, "not_found", "任务不存在")
     return task

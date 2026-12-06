@@ -1,17 +1,18 @@
 """章节：时期（period）与主题（theme）的索引层。
 
 事件是唯一存储单位；章节只是给事件加一层可浏览的索引（PROJECT.md §4.2）。
-时期由 start_time + time_precision 推导，主题由实体类型启发式映射，
-后续可以人工调整（PATCH 章节或改 event_chapters）。
+时期按用户本地时区推导（P0），主题由实体类型启发式映射；事件的时间、地点、
+实体或状态变化后必须重算归属，避免索引与实际数据脱节。
 """
 
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 from typing import Any
 
 from app.ids import uuid7
-from app.timeutil import now_iso
+from app.timeutil import DEFAULT_TZ, now_iso, tzinfo
 
 SEASON_BY_MONTH = {
     1: "冬",
@@ -38,20 +39,25 @@ THEME_BY_ENTITY_TYPE = {
 HEALTH_KEYWORDS = ("医院", "病", "诊所", "手术", "住院", "急诊", "体检")
 
 
-def period_name(start_time: str | None, precision: str | None) -> str | None:
-    """从事件时间推导时期章节名：'2024 年' / '2024 年冬'。"""
+def period_name(
+    start_time: str | None,
+    precision: str | None,
+    tz_name: str = DEFAULT_TZ,
+) -> str | None:
+    """从事件时间推导时期章节名：'2024 年' / '2024 年冬'（按本地时区）。"""
     if not start_time:
         return None
     try:
-        year = int(str(start_time)[:4])
-    except (TypeError, ValueError):
+        parsed = datetime.fromisoformat(str(start_time))
+    except ValueError:
         return None
+    if parsed.tzinfo is None:
+        return None
+    local = parsed.astimezone(tzinfo(tz_name))
+    year = local.year
     if precision in ("year", "unknown", None):
         return f"{year} 年"
-    try:
-        month = int(str(start_time)[5:7])
-    except (TypeError, ValueError):
-        return f"{year} 年"
+    month = local.month
     season = SEASON_BY_MONTH.get(month)
     if season is None:
         return f"{year} 年"
@@ -80,27 +86,32 @@ def _ensure_chapter(
         "SELECT id FROM chapters WHERE kind = ? AND name = ? LIMIT 1", (kind, name)
     ).fetchone()
     if row is not None:
+        conn.execute(
+            "UPDATE chapters SET updated_at = ? WHERE id = ?", (now, row["id"])
+        )
         return row["id"]
     chapter_id = uuid7()
     conn.execute(
         "INSERT INTO chapters (id, kind, name, time_start, time_end, summary,"
-        " coverage_score, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-        (chapter_id, kind, name, None, None, None, 0.0, "active", now),
+        " coverage_score, status, created_at, updated_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (chapter_id, kind, name, None, None, None, 0.0, "active", now, now),
     )
     return chapter_id
 
 
 def _widen_period(
-    conn: sqlite3.Connection, chapter_id: str, start_time: str | None
+    conn: sqlite3.Connection, chapter_id: str, start_time: str | None, now: str
 ) -> None:
     if not start_time:
         return
     conn.execute(
         "UPDATE chapters SET"
         " time_start = CASE WHEN time_start IS NULL OR time_start > ? THEN ? ELSE time_start END,"
-        " time_end   = CASE WHEN time_end   IS NULL OR time_end   < ? THEN ? ELSE time_end   END"
+        " time_end   = CASE WHEN time_end   IS NULL OR time_end   < ? THEN ? ELSE time_end   END,"
+        " updated_at = ?"
         " WHERE id = ?",
-        (start_time, start_time, start_time, start_time, chapter_id),
+        (start_time, start_time, start_time, start_time, now, chapter_id),
     )
 
 
@@ -110,12 +121,16 @@ def assign(
     start_time: str | None,
     precision: str | None,
     entities: list[dict[str, Any]],
+    *,
+    tz_name: str = DEFAULT_TZ,
+    now: str | None = None,
 ) -> list[str]:
-    """给事件挂上时期章节与主题章节，返回涉及的章节 ID。"""
-    now = now_iso()
+    """重算事件归属：先清空旧归属，再挂时期章节与主题章节。"""
+    now = now or now_iso()
+    conn.execute("DELETE FROM event_chapters WHERE event_id = ?", (event_id,))
     chapter_ids: list[str] = []
 
-    period = period_name(start_time, precision)
+    period = period_name(start_time, precision, tz_name)
     if period:
         chapter_id = _ensure_chapter(conn, "period", period, now)
         conn.execute(
@@ -123,7 +138,7 @@ def assign(
             " VALUES (?,?,?)",
             (event_id, chapter_id, "period"),
         )
-        _widen_period(conn, chapter_id, start_time)
+        _widen_period(conn, chapter_id, start_time, now)
         chapter_ids.append(chapter_id)
 
     for theme in themes_for_entities(entities):
@@ -138,14 +153,48 @@ def assign(
     return chapter_ids
 
 
+def recompute(
+    conn: sqlite3.Connection, event_id: str, tz_name: str = DEFAULT_TZ
+) -> list[str]:
+    """按数据库当前状态重算单个事件的章节（时间/实体/状态变化后调用）。"""
+    row = conn.execute(
+        "SELECT start_time, time_precision, status FROM events WHERE id = ?",
+        (event_id,),
+    ).fetchone()
+    if row is None:
+        return []
+    if row["status"] in ("deleted", "merged"):
+        conn.execute("DELETE FROM event_chapters WHERE event_id = ?", (event_id,))
+        return []
+    entities = [
+        {"name": entity["name"], "entity_type": entity["entity_type"]}
+        for entity in conn.execute(
+            "SELECT e.name, e.entity_type FROM event_entities ee"
+            " JOIN entities e ON e.id = ee.entity_id WHERE ee.event_id = ?",
+            (event_id,),
+        ).fetchall()
+    ]
+    return assign(
+        conn,
+        event_id,
+        row["start_time"],
+        row["time_precision"],
+        entities,
+        tz_name=tz_name,
+    )
+
+
 def for_events(conn: sqlite3.Connection, event_ids: list[str]) -> dict[str, list[dict]]:
-    """批量取事件的章节信息，供时间线 / 详情使用。"""
+    """批量取事件的章节信息；只返回未删除、未合并事件。"""
     if not event_ids:
         return {}
     placeholders = ",".join("?" for _ in event_ids)
     rows = conn.execute(
         "SELECT ec.event_id, c.id, c.kind, c.name FROM event_chapters ec"
-        f" JOIN chapters c ON c.id = ec.chapter_id WHERE ec.event_id IN ({placeholders})",
+        " JOIN chapters c ON c.id = ec.chapter_id"
+        " JOIN events e ON e.id = ec.event_id"
+        f" WHERE ec.event_id IN ({placeholders})"
+        " AND e.status NOT IN ('deleted', 'merged')",
         event_ids,
     ).fetchall()
     result: dict[str, list[dict]] = {}

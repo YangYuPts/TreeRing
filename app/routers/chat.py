@@ -1,4 +1,7 @@
-"""聊天式记录与追问：say | messages | open | start | message | close（§5.2、§7）。"""
+"""聊天式记录与追问：say | messages | open | start | message | close（§5.2、§7）。
+
+P0：所有读走独立只读连接，所有写走单写者事务（db.write），AI 调用前一律先关事务。
+"""
 
 from __future__ import annotations
 
@@ -49,8 +52,8 @@ def _closed_view(session_id: str | None, closing: str | None) -> dict:
     }
 
 
-def _load_entry(db, entry_id: str):
-    row = db.conn.execute(
+def _load_entry(conn, entry_id: str):
+    row = conn.execute(
         "SELECT * FROM entries WHERE id = ? AND deleted_at IS NULL", (entry_id,)
     ).fetchone()
     if row is None:
@@ -58,8 +61,8 @@ def _load_entry(db, entry_id: str):
     return row
 
 
-def _load_session(db, session_id: str):
-    row = db.conn.execute(
+def _load_session(conn, session_id: str):
+    row = conn.execute(
         "SELECT * FROM followup_sessions WHERE id = ?", (session_id,)
     ).fetchone()
     if row is None:
@@ -67,9 +70,9 @@ def _load_session(db, session_id: str):
     return row
 
 
-def _session_answers(db, session_id: str) -> list[str]:
+def _session_answers(conn, session_id: str) -> list[str]:
     """本会话里已经回答过的内容（不含刚刚这条，调用时它已入库）。"""
-    rows = db.conn.execute(
+    rows = conn.execute(
         "SELECT content FROM entries WHERE session_id = ?"
         " ORDER BY created_at, rowid",
         (session_id,),
@@ -77,22 +80,30 @@ def _session_answers(db, session_id: str) -> list[str]:
     return [row["content"] for row in rows][:-1]
 
 
+def _close(conn, session_id: str, reason: str) -> None:
+    conn.execute(
+        "UPDATE followup_sessions SET status = 'closed', stop_reason = ?,"
+        " updated_at = ? WHERE id = ?",
+        (reason, now_iso(), session_id),
+    )
+
+
 @router.post("/start")
 async def start(payload: ChatStart, request: Request) -> dict:
     db = request.app.state.db
     worker = request.app.state.worker
-    entry = _load_entry(db, payload.entry_id)
+    with db.read() as conn:
+        entry = _load_entry(conn, payload.entry_id)
+        row = conn.execute(
+            "SELECT * FROM followup_sessions WHERE entry_id = ? AND status = 'open'"
+            " ORDER BY created_at DESC LIMIT 1",
+            (payload.entry_id,),
+        ).fetchone()
+        if row is not None:
+            return _row_to_view(row)
+        events = followup.load_events(conn, payload.entry_id)
+        recent = followup.recent_events(conn, {event["id"] for event in events})
 
-    row = db.conn.execute(
-        "SELECT * FROM followup_sessions WHERE entry_id = ? AND status = 'open'"
-        " ORDER BY created_at DESC LIMIT 1",
-        (payload.entry_id,),
-    ).fetchone()
-    if row is not None:
-        return _row_to_view(row)
-
-    events = followup.load_events(db.conn, payload.entry_id)
-    recent = followup.recent_events(db.conn, {event["id"] for event in events})
     decision = await followup.assess(
         worker.provider, entry["content"], events, recent
     )
@@ -103,25 +114,26 @@ async def start(payload: ChatStart, request: Request) -> dict:
 
     now = now_iso()
     session_id = uuid7()
-    db.conn.execute(
-        "INSERT INTO followup_sessions (id, entry_id, event_ids, questions,"
-        " asked_count, short_answers, status, stop_reason, created_at, updated_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (
-            session_id,
-            entry["id"],
-            json.dumps([event["id"] for event in events]),
-            json.dumps(decision["questions"], ensure_ascii=False),
-            0,
-            0,
-            "open",
-            None,
-            now,
-            now,
-        ),
-    )
-    db.conn.commit()
-    row = _load_session(db, session_id)
+    with db.write(immediate=True) as conn:
+        conn.execute(
+            "INSERT INTO followup_sessions (id, entry_id, event_ids, questions,"
+            " asked_count, short_answers, status, stop_reason, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                session_id,
+                entry["id"],
+                json.dumps([event["id"] for event in events]),
+                json.dumps(decision["questions"], ensure_ascii=False),
+                0,
+                0,
+                "open",
+                None,
+                now,
+                now,
+            ),
+        )
+    with db.read() as conn:
+        row = _load_session(conn, session_id)
     view = _row_to_view(row)
     view["closing"] = None
     return view
@@ -131,28 +143,29 @@ async def start(payload: ChatStart, request: Request) -> dict:
 async def message(payload: ChatMessage, request: Request) -> dict:
     db = request.app.state.db
     worker = request.app.state.worker
-    row = _load_session(db, payload.session_id)
-    if row["status"] != "open":
-        raise api_error(409, "session_closed", "这个追问会话已经结束")
+    with db.read() as conn:
+        row = _load_session(conn, payload.session_id)
+        if row["status"] != "open":
+            raise api_error(409, "session_closed", "这个追问会话已经结束")
+        questions = json.loads(row["questions"] or "[]")
+        asked = int(row["asked_count"] or 0)
+        short_answers = int(row["short_answers"] or 0)
 
     answer = payload.content.strip()
-    questions = json.loads(row["questions"] or "[]")
-    asked = int(row["asked_count"] or 0)
-    short_answers = int(row["short_answers"] or 0)
-
     stop_reason = followup.should_stop(answer)
     if stop_reason:
-        _close(db, row["id"], stop_reason)
+        with db.write() as conn:
+            _close(conn, row["id"], stop_reason)
         return _closed_view(row["id"], "好，这段先记着，以后想补充随时告诉我。")
 
     now = now_iso()
     entry_id = uuid7()
-    db.conn.execute(
-        "INSERT INTO entries (id, content, created_at, source_channel, session_id,"
-        " device_id, metadata, deleted_at) VALUES (?,?,?,?,?,?,?,NULL)",
-        (entry_id, answer, now, "web", row["id"], None, None),
-    )
-    db.conn.commit()
+    with db.write(immediate=True) as conn:
+        conn.execute(
+            "INSERT INTO entries (id, content, created_at, source_channel, session_id,"
+            " device_id, metadata, deleted_at) VALUES (?,?,?,?,?,?,?,NULL)",
+            (entry_id, answer, now, "web", row["id"], None, None),
+        )
     task_id = worker.enqueue(entry_id)
 
     asked += 1
@@ -160,19 +173,22 @@ async def message(payload: ChatMessage, request: Request) -> dict:
     closing = "好，先记到这里；有新的细节随时再聊。"
 
     if short_answers >= 2:
-        _close(db, row["id"], "short_answers")
+        with db.write() as conn:
+            _close(conn, row["id"], "short_answers")
         return {**_closed_view(row["id"], closing), "reply_to": entry_id}
     if asked >= MAX_QUESTIONS:
-        _close(db, row["id"], "max_questions")
+        with db.write() as conn:
+            _close(conn, row["id"], "max_questions")
         return {**_closed_view(row["id"], closing), "reply_to": entry_id}
 
     if asked < len(questions):
         question = questions[asked]
     else:
-        events = followup.load_events_by_ids(
-            db.conn, json.loads(row["event_ids"] or "[]")
-        )
-        answers = _session_answers(db, row["id"])
+        with db.read() as conn:
+            events = followup.load_events_by_ids(
+                conn, json.loads(row["event_ids"] or "[]")
+            )
+            answers = _session_answers(conn, row["id"])
         try:
             decision = await followup.next_question(
                 worker.provider, events, questions[:asked], answers, answer
@@ -180,7 +196,8 @@ async def message(payload: ChatMessage, request: Request) -> dict:
         except Exception:  # noqa: BLE001 - 模型不可用时不再追加问题
             decision = {"continue": False, "question": None, "closing": None}
         if not decision.get("continue") or not decision.get("question"):
-            _close(db, row["id"], "ai_closed")
+            with db.write() as conn:
+                _close(conn, row["id"], "ai_closed")
             return {
                 **_closed_view(row["id"], decision.get("closing") or closing),
                 "reply_to": entry_id,
@@ -188,18 +205,18 @@ async def message(payload: ChatMessage, request: Request) -> dict:
         question = decision["question"]
         questions.append(question)
 
-    db.conn.execute(
-        "UPDATE followup_sessions SET questions = ?, asked_count = ?,"
-        " short_answers = ?, updated_at = ? WHERE id = ?",
-        (
-            json.dumps(questions, ensure_ascii=False),
-            asked,
-            short_answers,
-            now,
-            row["id"],
-        ),
-    )
-    db.conn.commit()
+    with db.write() as conn:
+        conn.execute(
+            "UPDATE followup_sessions SET questions = ?, asked_count = ?,"
+            " short_answers = ?, updated_at = ? WHERE id = ?",
+            (
+                json.dumps(questions, ensure_ascii=False),
+                asked,
+                short_answers,
+                now,
+                row["id"],
+            ),
+        )
     return {
         "session_id": row["id"],
         "status": "open",
@@ -215,19 +232,12 @@ async def message(payload: ChatMessage, request: Request) -> dict:
 @router.post("/close")
 async def close(payload: ChatClose, request: Request) -> dict:
     db = request.app.state.db
-    row = _load_session(db, payload.session_id)
+    with db.read() as conn:
+        row = _load_session(conn, payload.session_id)
     if row["status"] == "open":
-        _close(db, row["id"], payload.reason or "user_closed")
+        with db.write() as conn:
+            _close(conn, row["id"], payload.reason or "user_closed")
     return _closed_view(row["id"], None)
-
-
-def _close(db, session_id: str, reason: str) -> None:
-    db.conn.execute(
-        "UPDATE followup_sessions SET status = 'closed', stop_reason = ?,"
-        " updated_at = ? WHERE id = ?",
-        (reason, now_iso(), session_id),
-    )
-    db.conn.commit()
 
 
 # --- 聊天式记录：一句话进来，AI 接住并主动追问 -------------------------------
@@ -236,15 +246,15 @@ OPEN_AFTER_HOURS = 6  # 离开超过这么久，重新打开时才主动开场
 HISTORY_LIMIT = 40
 
 
-def _history(db, limit: int = HISTORY_LIMIT) -> list[dict]:
-    rows = db.conn.execute(
+def _history(conn, limit: int = HISTORY_LIMIT) -> list[dict]:
+    rows = conn.execute(
         "SELECT * FROM chat_messages ORDER BY created_at DESC LIMIT ?", (limit,)
     ).fetchall()
     return [dict(row) for row in reversed(rows)]
 
 
-def _recent_events(db, limit: int = 10) -> list[dict]:
-    rows = db.conn.execute(
+def _recent_events(conn, limit: int = 10) -> list[dict]:
+    rows = conn.execute(
         "SELECT * FROM events WHERE status NOT IN ('deleted', 'merged')"
         " ORDER BY COALESCE(start_time, created_at) DESC LIMIT ?",
         (limit,),
@@ -253,9 +263,9 @@ def _recent_events(db, limit: int = 10) -> list[dict]:
 
 
 def _store_message(
-    db, role: str, content: str, question: dict | None = None, entry_id: str | None = None
+    conn, role: str, content: str, question: dict | None = None, entry_id: str | None = None
 ) -> None:
-    db.conn.execute(
+    conn.execute(
         "INSERT INTO chat_messages (id, role, content, question, entry_id, created_at)"
         " VALUES (?,?,?,?,?,?)",
         (
@@ -280,8 +290,8 @@ def _message_view(row) -> dict:
     }
 
 
-def _last_message_at(db) -> datetime | None:
-    row = db.conn.execute(
+def _last_message_at(conn) -> datetime | None:
+    row = conn.execute(
         "SELECT created_at FROM chat_messages ORDER BY created_at DESC LIMIT 1"
     ).fetchone()
     if row is None:
@@ -292,9 +302,9 @@ def _last_message_at(db) -> datetime | None:
         return None
 
 
-def _pending_question(db) -> dict | None:
+def _pending_question(conn) -> dict | None:
     """最后一条是助手消息且带着问题 → 用户没答就走了。"""
-    row = db.conn.execute(
+    row = conn.execute(
         "SELECT role, question FROM chat_messages"
         " ORDER BY created_at DESC, rowid DESC LIMIT 1"
     ).fetchone()
@@ -313,23 +323,24 @@ async def say(payload: ChatSay, request: Request) -> dict:
     db = request.app.state.db
     worker = request.app.state.worker
     content = payload.content.strip()
-    history = _history(db)
+    with db.read() as conn:
+        history = _history(conn)
     now = now_iso()
     entry_id = uuid7()
-    db.conn.execute(
-        "INSERT INTO entries (id, content, created_at, source_channel, session_id,"
-        " device_id, metadata, deleted_at) VALUES (?,?,?,?,?,?,?,NULL)",
-        (entry_id, content, now, "web", None, None, None),
-    )
-    _store_message(db, "user", content, entry_id=entry_id)
-    db.conn.commit()
+    with db.write(immediate=True) as conn:
+        conn.execute(
+            "INSERT INTO entries (id, content, created_at, source_channel, session_id,"
+            " device_id, metadata, deleted_at) VALUES (?,?,?,?,?,?,?,NULL)",
+            (entry_id, content, now, "web", None, None, None),
+        )
+        _store_message(conn, "user", content, entry_id=entry_id)
     task_id = worker.enqueue(entry_id)
 
-    result = await chat_engine.compose_reply(
-        worker.provider, history, content, _recent_events(db)
-    )
-    _store_message(db, "assistant", result["reply"], result["question"])
-    db.conn.commit()
+    with db.read() as conn:
+        recent = _recent_events(conn)
+    result = await chat_engine.compose_reply(worker.provider, history, content, recent)
+    with db.write() as conn:
+        _store_message(conn, "assistant", result["reply"], result["question"])
     return {
         "entry_id": entry_id,
         "task_id": task_id,
@@ -342,10 +353,11 @@ async def say(payload: ChatSay, request: Request) -> dict:
 @router.get("/messages")
 def messages(request: Request, limit: int = Query(default=50, ge=1, le=200)) -> dict:
     db = request.app.state.db
-    rows = db.conn.execute(
-        "SELECT * FROM chat_messages ORDER BY created_at DESC LIMIT ?", (limit,)
-    ).fetchall()
-    return {"messages": [_message_view(row) for row in reversed(rows)]}
+    with db.read() as conn:
+        rows = conn.execute(
+            "SELECT * FROM chat_messages ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return {"messages": [_message_view(row) for row in reversed(rows)]}
 
 
 @router.post("/open")
@@ -356,23 +368,23 @@ async def opening(request: Request) -> dict:
     """
     db = request.app.state.db
     worker = request.app.state.worker
-    last = _last_message_at(db)
-    if last is not None:
-        if last.tzinfo is None:
-            last = last.replace(tzinfo=UTC)
-        if datetime.now(UTC) - last < timedelta(hours=OPEN_AFTER_HOURS):
-            return {"greeting": None, "question": None, "recent": True}
+    with db.read() as conn:
+        last = _last_message_at(conn)
+        if last is not None:
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=UTC)
+            if datetime.now(UTC) - last < timedelta(hours=OPEN_AFTER_HOURS):
+                return {"greeting": None, "question": None, "recent": True}
+        pending = _pending_question(conn)
+        history = _history(conn)
+        recent = _recent_events(conn)
 
-    pending = _pending_question(db)
-    history = _history(db)
     if pending is not None:
         result = await chat_engine.compose_resume(worker.provider, history, pending)
     else:
-        result = await chat_engine.compose_opening(
-            worker.provider, history, _recent_events(db)
-        )
-    _store_message(db, "assistant", result["greeting"], result["question"])
-    db.conn.commit()
+        result = await chat_engine.compose_opening(worker.provider, history, recent)
+    with db.write() as conn:
+        _store_message(conn, "assistant", result["greeting"], result["question"])
     return {
         "greeting": result["greeting"],
         "question": result["question"],

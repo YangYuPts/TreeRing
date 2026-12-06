@@ -1,17 +1,23 @@
-"""时间线接口：cursor 分页（P2：时间线是数据层原生结构）。"""
+"""时间线接口：cursor 分页（P2：时间线是数据层原生结构）。
+
+P0：年份筛选按用户本地时区计算；没有 start_time 的事件进入「时间待定」，
+不会从时间线上消失。
+"""
 
 from __future__ import annotations
 
 import base64
 import json
+import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from app import chapters
 from app.auth import require_token
+from app.dbaccess import read_conn
 from app.errors import api_error
-from app.timeutil import to_utc_iso
+from app.timeutil import DEFAULT_TZ, to_utc_iso, year_bounds_utc
 
 router = APIRouter(
     prefix="/api/v1/timeline",
@@ -45,20 +51,19 @@ def _decode_cursor(cursor: str) -> tuple[str, str]:
 
 
 def _filters(
-    year: int | None, chapter_id: str | None, entity_id: str | None
+    year: int | None,
+    chapter_id: str | None,
+    entity_id: str | None,
+    tz_name: str = DEFAULT_TZ,
 ) -> tuple[list[str], list]:
-    """筛选条件：年份（UTC 边界）、章节归属、实体关联。"""
+    """筛选条件：年份（本地时区边界）、章节归属、实体关联。"""
 
     clauses: list[str] = []
     params: list = []
     if year is not None:
+        start_iso, end_iso = year_bounds_utc(year, tz_name)
         clauses.append("e.start_time >= ? AND e.start_time < ?")
-        params.extend(
-            [
-                f"{year:04d}-01-01T00:00:00+00:00",
-                f"{year + 1:04d}-01-01T00:00:00+00:00",
-            ]
-        )
+        params.extend([start_iso, end_iso])
     if chapter_id:
         clauses.append(
             "e.id IN (SELECT event_id FROM event_chapters WHERE chapter_id = ?)"
@@ -80,15 +85,27 @@ def _item(row, chapter_map: dict[str, list[dict]]) -> dict:
         "title": row["title"],
         "start_time": row["start_time"],
         "time_precision": row["time_precision"],
+        "time_unknown": row["start_time"] is None,
         "summary": description[:80],
         "entity_names": names.split(",") if names else [],
         "chapters": chapter_map.get(row["event_id"], []),
     }
 
 
+def _timezone(request: Request) -> str:
+    store = getattr(request.app.state, "store", None)
+    if store is None:
+        return DEFAULT_TZ
+    try:
+        return store.effective()["ui"]["timezone"]
+    except Exception:  # noqa: BLE001 - 设置异常时退回默认时区
+        return DEFAULT_TZ
+
+
 @router.get("")
 def timeline(
     request: Request,
+    conn: Annotated[sqlite3.Connection, Depends(read_conn)],
     order: Annotated[Literal["desc", "asc"], Query()] = "desc",
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -96,8 +113,8 @@ def timeline(
     chapter_id: str | None = None,
     entity_id: str | None = None,
 ) -> dict:
-    db = request.app.state.db
-    clauses, filter_params = _filters(year, chapter_id, entity_id)
+    tz_name = _timezone(request)
+    clauses, filter_params = _filters(year, chapter_id, entity_id, tz_name)
     sql = _ITEM_SQL
     params: list = list(filter_params)
     if clauses:
@@ -111,7 +128,7 @@ def timeline(
     sql += f" ORDER BY e.start_time {direction}, e.id {direction} LIMIT ?"
     params.append(limit + 1)
 
-    rows = db.conn.execute(sql, params).fetchall()
+    rows = conn.execute(sql, params).fetchall()
     has_more = len(rows) > limit
     rows = rows[:limit]
     next_cursor = (
@@ -119,9 +136,37 @@ def timeline(
         if has_more and rows
         else None
     )
-    chapter_map = chapters.for_events(
-        db.conn, [row["event_id"] for row in rows]
-    )
+    items = [_item(row, chapters.for_events(conn, [r["event_id"] for r in rows])) for row in rows]
+
+    # 「时间待定」：只在第一页附加，避免游标分页里混入 NULL。
+    if not cursor and year is None:
+        unknown_sql = (
+            "SELECT e.id AS event_id, e.title, e.start_time, e.time_precision,"
+            " e.description, e.status,"
+            " (SELECT group_concat(et.name, ',') FROM event_entities ee"
+            "   JOIN entities et ON et.id = ee.entity_id"
+            "   WHERE ee.event_id = e.id) AS entity_names"
+            " FROM events e WHERE e.status NOT IN ('deleted', 'merged')"
+            " AND e.start_time IS NULL"
+        )
+        unknown_params: list = []
+        if chapter_id:
+            unknown_sql += (
+                " AND e.id IN (SELECT event_id FROM event_chapters WHERE chapter_id = ?)"
+            )
+            unknown_params.append(chapter_id)
+        if entity_id:
+            unknown_sql += (
+                " AND e.id IN (SELECT event_id FROM event_entities WHERE entity_id = ?)"
+            )
+            unknown_params.append(entity_id)
+        unknown_sql += " ORDER BY e.updated_at DESC, e.id DESC LIMIT 50"
+        unknown_rows = conn.execute(unknown_sql, unknown_params).fetchall()
+        unknown_map = chapters.for_events(
+            conn, [row["event_id"] for row in unknown_rows]
+        )
+        items.extend(_item(row, unknown_map) for row in unknown_rows)
+
     overview_sql = (
         "SELECT COUNT(*) AS total, MIN(e.start_time) AS oldest,"
         " MAX(e.start_time) AS newest, MAX(e.updated_at) AS updated"
@@ -129,13 +174,14 @@ def timeline(
     )
     if clauses:
         overview_sql += " AND " + " AND ".join(clauses)
-    overview = db.conn.execute(overview_sql, filter_params).fetchone()
+    overview = conn.execute(overview_sql, filter_params).fetchone()
     return {
-        "items": [_item(row, chapter_map) for row in rows],
+        "items": items,
         "next_cursor": next_cursor,
         "total": overview["total"],
         "range": {"oldest": overview["oldest"], "newest": overview["newest"]},
         "updated_at": overview["updated"],
+        "timezone": tz_name,
         "filters": {
             "year": year,
             "chapter_id": chapter_id,
@@ -146,12 +192,11 @@ def timeline(
 
 @router.get("/range")
 def timeline_range(
-    request: Request,
+    conn: Annotated[sqlite3.Connection, Depends(read_conn)],
     start: Annotated[str, Query(alias="from")],
     end: Annotated[str, Query(alias="to")],
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> dict:
-    db = request.app.state.db
     try:
         start_iso, end_iso = to_utc_iso(start), to_utc_iso(end)
     except ValueError as exc:
@@ -159,12 +204,10 @@ def timeline_range(
     if start_iso > end_iso:
         raise api_error(400, "invalid_range", "from 不能晚于 to")
 
-    rows = db.conn.execute(
+    rows = conn.execute(
         _ITEM_SQL + " AND e.start_time >= ? AND e.start_time <= ?"
         " ORDER BY e.start_time ASC, e.id ASC LIMIT ?",
         (start_iso, end_iso, limit),
     ).fetchall()
-    chapter_map = chapters.for_events(
-        db.conn, [row["event_id"] for row in rows]
-    )
+    chapter_map = chapters.for_events(conn, [row["event_id"] for row in rows])
     return {"items": [_item(row, chapter_map) for row in rows]}

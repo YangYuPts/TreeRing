@@ -54,9 +54,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db = Database(settings.db_path, embed_dim=settings.embed_dim)
         store = ConfigStore(db, settings)
         cfg = store.effective()
-        db.ensure_vec(cfg["embedding"]["dim"])
+        tz_name = cfg["ui"].get("timezone") or "Asia/Shanghai"
+        db.ensure_vec(cfg["embedding"]["dim"], cfg["embedding"].get("model"))
         bundle = build_bundle(cfg, store, settings)
-        worker = PipelineWorker(db, bundle)
+        worker = PipelineWorker(db, bundle, tz_name=tz_name)
         await worker.start()
         app.state.db = db
         app.state.store = store

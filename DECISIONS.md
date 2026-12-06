@@ -149,10 +149,27 @@
 
 ---
 
+## 七、P0 数据可信性（2026-12-06）
+
+| 编号 | 决定 | 理由 |
+|---|---|---|
+| D064 | **单写者**：全进程只有一条写连接，写操作持 `RLock` 且显式 `BEGIN IMMEDIATE`；读请求各开独立只读连接（WAL 下读写不阻塞） | 消除 Worker 并发 2 时 await 之间的事务交错；读不再与写抢同一连接 |
+| D065 | 一个 entry 的 `events`、`event_entries`、`entities`、`event_entities`、`chapters` 在**同一个事务**内提交，任何一步失败整体回滚 | 不留「事件写了一半」的半成品 |
+| D066 | 新增 `pipeline_jobs` 持久化任务表；启动时 `running → queued`；失败按 `5s × 2^(n-1)`（上限 300s）指数退避，5 次后 `failed`；提供 `POST /api/v1/tasks/{id}/retry` | 进程重启不丢任务，失败可人工重试 |
+| D067 | `POST /entries` 支持 `idempotency_key`（请求体或 `Idempotency-Key` 头），重复请求返回原 entry 与最近任务，不再新建记录 | AstrBot / 客户端网络重试不会产生重复记忆 |
+| D068 | 事件时间、地点、实体或状态变化后重算 `event_chapters`；merge 时迁实体、删旧章节、**删 vec_events**；故事指纹包含章节 `name/kind/updated_at` 与事件标题 | 派生数据（章节、向量、故事缓存）始终与源事件一致，旧向量不可被召回 |
+| D069 | 用户时区 `ui.timezone`（默认 `Asia/Shanghai`）；年份分组、季节、`/timeline?year=` 均按本地时区计算；`start_time` 为空的事件进入「时间待定」区而不是消失 | 避免 UTC 把 12 月 31 日晚上的事算到次年；无时间的事件也必须可见 |
+| D070 | 向量缓存记录 embedding 模型名与维度（`vec_meta` 表）；同维度换模型也触发重建；`scripts/reembed_all.py --status` 报告 `needs_reembed` 与各表 model/dim/count | 防止新旧模型向量混用导致检索异常 |
+| D071 | 设置 PATCH 先「构建 provider 并校验」（含角色引用 provider 必须 enabled、时区必须可解析），全部通过后才落库；失败返回 400 且不改变任何设置 | 不出现「设置已保存、运行态没变」的不一致 |
+
+> 依赖变化：新增 `tzdata`（Windows 自带 zoneinfo 缺 `Asia/Shanghai`，缺它会抛 `ZoneInfoNotFoundError`）。
+
+---
+
 ## 附：本文件维护清单
 
 - [ ] 每次架构变更 → 追加一行，并回改 `PROJECT.md` 对应章节
 - [ ] 决策被推翻 → 旧行加删除线 + 指向新编号，不删除历史
 - [ ] 新对话开场 → Harness 先读 `PROJECT.md` + 本文件（PROJECT.md §12.4 要求）
 
-*最后更新：2026-12-05*
+*最后更新：2026-12-06**

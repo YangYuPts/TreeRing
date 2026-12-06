@@ -79,37 +79,39 @@ def hard_delete_entry(conn: sqlite3.Connection, entry_id: str) -> None:
 
 
 def purge_expired(db, retention: int) -> dict[str, int]:
-    """删除超过保留期的事件与记录，返回清理数量。"""
+    """删除超过保留期的事件与记录，返回清理数量（单写者事务）。"""
     if retention <= 0:
         return {"events": 0, "entries": 0}
     cutoff = (datetime.now(UTC) - timedelta(days=retention)).isoformat(
         timespec="milliseconds"
     )
-    event_ids = [
-        row["id"]
-        for row in db.conn.execute(
-            "SELECT id FROM events WHERE status = 'deleted'"
-            " AND deleted_at IS NOT NULL AND deleted_at < ?",
-            (cutoff,),
-        ).fetchall()
-    ]
-    entry_ids = [
-        row["id"]
-        for row in db.conn.execute(
-            "SELECT id FROM entries WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-            (cutoff,),
-        ).fetchall()
-    ]
-    for event_id in event_ids:
-        hard_delete_event(db.conn, event_id)
-    for entry_id in entry_ids:
-        hard_delete_entry(db.conn, entry_id)
-    if event_ids or entry_ids:
-        db.conn.commit()
-        log.info(
-            "回收站清理：事件 %d 条、记录 %d 条（保留 %d 天）",
-            len(event_ids),
-            len(entry_ids),
-            retention,
-        )
+    with db.read() as conn:
+        event_ids = [
+            row["id"]
+            for row in conn.execute(
+                "SELECT id FROM events WHERE status = 'deleted'"
+                " AND deleted_at IS NOT NULL AND deleted_at < ?",
+                (cutoff,),
+            ).fetchall()
+        ]
+        entry_ids = [
+            row["id"]
+            for row in conn.execute(
+                "SELECT id FROM entries WHERE deleted_at IS NOT NULL AND deleted_at < ?",
+                (cutoff,),
+            ).fetchall()
+        ]
+    if not event_ids and not entry_ids:
+        return {"events": 0, "entries": 0}
+    with db.write(immediate=True) as conn:
+        for event_id in event_ids:
+            hard_delete_event(conn, event_id)
+        for entry_id in entry_ids:
+            hard_delete_entry(conn, entry_id)
+    log.info(
+        "回收站清理：事件 %d 条、记录 %d 条（保留 %d 天）",
+        len(event_ids),
+        len(entry_ids),
+        retention,
+    )
     return {"events": len(event_ids), "entries": len(entry_ids)}

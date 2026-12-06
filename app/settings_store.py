@@ -124,7 +124,7 @@ def _defaults(settings: Settings) -> dict[str, Any]:
         "roles": roles,
         "proactive": {"trigger": "on_open", "limit": 1},
         "trash": {"retention_days": 30},
-        "ui": {"confirm_delete": True},
+        "ui": {"confirm_delete": True, "timezone": "Asia/Shanghai"},
     }
 
 
@@ -190,20 +190,28 @@ def normalize_provider(provider: dict) -> dict:
 
 
 def normalize_roles(providers: list[dict], roles: dict) -> dict:
-    """校验角色绑定：必须是存在且启用的、类型匹配的 provider。"""
+    """校验角色绑定：必须是存在、启用且类型匹配的 provider。"""
     by_id = {p["id"]: p for p in providers}
+
+    def check(pid: str, kind: str, label: str) -> dict:
+        provider = by_id.get(pid)
+        if provider is None or provider["kind"] != kind:
+            raise ValueError(f"{label}不存在或类型不匹配：{pid!r}")
+        if not provider.get("enabled", True):
+            raise ValueError(f"{label}未启用：{pid!r}")
+        return provider
+
     primary = roles.get("chat_primary")
-    if primary and (primary not in by_id or by_id[primary]["kind"] != "chat"):
-        raise ValueError(f"主对话模型不存在或不是对话类型：{primary!r}")
+    if primary:
+        check(primary, "chat", "主对话模型")
     fallbacks = [pid for pid in roles.get("chat_fallbacks") or [] if pid]
     for pid in fallbacks:
-        if pid not in by_id or by_id[pid]["kind"] != "chat":
-            raise ValueError(f"备用对话模型不存在或不是对话类型：{pid!r}")
+        check(pid, "chat", "备用对话模型")
     if primary in fallbacks:
         fallbacks = [pid for pid in fallbacks if pid != primary]
     embedding = roles.get("embedding")
-    if embedding and (embedding not in by_id or by_id[embedding]["kind"] != "embedding"):
-        raise ValueError(f"嵌入模型不存在或不是嵌入类型：{embedding!r}")
+    if embedding:
+        check(embedding, "embedding", "嵌入模型")
     return {
         "chat_primary": primary or None,
         "chat_fallbacks": fallbacks[:MAX_FALLBACKS],
@@ -246,11 +254,11 @@ class ConfigStore:
 
     # --- 读取 ---
     def _rows(self) -> dict[str, Any]:
-        rows = {
-            row["key"]: json.loads(row["value"])
-            for row in self.db.conn.execute("SELECT key, value FROM app_settings")
-        }
-        return rows
+        with self.db.read() as conn:
+            return {
+                row["key"]: json.loads(row["value"])
+                for row in conn.execute("SELECT key, value FROM app_settings")
+            }
 
     def effective(self) -> dict[str, Any]:
         cfg = _defaults(self.settings)
@@ -280,7 +288,13 @@ class ConfigStore:
 
         for key in ("ui", "trash", "proactive"):
             if key in rows:
-                cfg[key] = rows[key]
+                saved = rows[key]
+                if isinstance(saved, dict) and isinstance(cfg.get(key), dict):
+                    merged = dict(cfg[key])
+                    merged.update(saved)
+                    cfg[key] = merged
+                else:
+                    cfg[key] = saved
 
         by_id = {p["id"]: p for p in providers}
         cfg["primary"] = _provider_view(by_id.get(roles["chat_primary"]))
@@ -375,10 +389,21 @@ class ConfigStore:
         return {"configured": True, "hint": "…" + key[-4:] if len(key) > 8 else "…"}
 
     # --- 写入 ---
-    def patch(self, changes: dict[str, Any]) -> dict[str, Any]:
-        """部分更新；`provider_keys` / `api_key` 写 .env，不入库。"""
+    def patch(
+        self,
+        changes: dict[str, Any],
+        precheck: Any = None,
+    ) -> dict[str, Any]:
+        """部分更新；先验证、再落库（P0：构建失败不得留下半套设置）。
+
+        `precheck(candidate_cfg, new_keys)` 抛异常时整个 PATCH 不生效。
+        `provider_keys` / `api_key` 写 .env，不入库。
+        """
         cfg = self.effective()
         now = now_iso()
+        providers = cfg["providers"]
+        roles = cfg["roles"]
+        updates: dict[str, Any] = {}
 
         if "providers" in changes:
             providers = [normalize_provider(p) for p in changes["providers"]]
@@ -387,36 +412,52 @@ class ConfigStore:
             ids = [p["id"] for p in providers]
             if len(ids) != len(set(ids)):
                 raise ValueError("提供商 id 不能重复")
-            cfg["providers"] = providers
-            self._save("providers", providers, now)
         if "roles" in changes:
-            roles = normalize_roles(cfg["providers"], dict(changes["roles"]))
-            cfg["roles"] = roles
-            self._save("roles", roles, now)
+            roles = normalize_roles(providers, dict(changes["roles"]))
         for key in ("ui", "trash", "proactive"):
             if key in changes:
-                cfg[key] = changes[key]
-                self._save(key, changes[key], now)
+                merged = dict(cfg.get(key) or {})
+                if isinstance(changes[key], dict):
+                    merged.update(changes[key])
+                else:
+                    raise ValueError(f"{key} 必须是对象")
+                updates[key] = merged
 
-        keys: dict[str, str] = dict(changes.get("provider_keys") or {})
+        keys: dict[str, str] = {
+            str(pid): str(value).strip()
+            for pid, value in (changes.get("provider_keys") or {}).items()
+            if str(value).strip()
+        }
         legacy_key = changes.get("api_key")
         if legacy_key:
-            keys["__legacy__"] = str(legacy_key)
-        for provider_id, key in keys.items():
-            key = str(key).strip()
-            if not key:
-                continue
-            if provider_id == "__legacy__":
-                self._write_env(ENV_KEY, key)
-            else:
-                if provider_id not in {p["id"] for p in cfg["providers"]}:
-                    raise ValueError(f"未知提供商：{provider_id!r}")
-                self._write_env(provider_key_env(provider_id), key)
-        self.db.conn.commit()
+            keys["__legacy__"] = str(legacy_key).strip()
+        known_ids = {p["id"] for p in providers}
+        for provider_id in keys:
+            if provider_id != "__legacy__" and provider_id not in known_ids:
+                raise ValueError(f"未知提供商：{provider_id!r}")
+
+        candidate = {**cfg, "providers": providers, "roles": roles, **updates}
+        if precheck is not None:
+            precheck(candidate, keys)
+
+        with self.db.write(immediate=True) as conn:
+            if "providers" in changes:
+                self._save(conn, "providers", providers, now)
+            if "roles" in changes:
+                self._save(conn, "roles", roles, now)
+            for key, value in updates.items():
+                self._save(conn, key, value, now)
+            for provider_id, key in keys.items():
+                variable = (
+                    ENV_KEY
+                    if provider_id == "__legacy__"
+                    else provider_key_env(provider_id)
+                )
+                self._write_env(variable, key)
         return self.effective()
 
-    def _save(self, key: str, value: Any, now: str) -> None:
-        self.db.conn.execute(
+    def _save(self, conn, key: str, value: Any, now: str) -> None:
+        conn.execute(
             "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
             "ON CONFLICT(key) DO UPDATE SET "
             "value=excluded.value, updated_at=excluded.updated_at",

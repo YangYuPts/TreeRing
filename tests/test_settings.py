@@ -33,7 +33,7 @@ def test_settings_defaults_are_fake(client) -> None:
     assert {"fake-chat", "fake-embedding"} <= ids
     assert data["embedding"]["dim"] == 8
     assert data["proactive"] == {"trigger": "on_open", "limit": 1}
-    assert data["ui"] == {"confirm_delete": True}
+    assert data["ui"] == {"confirm_delete": True, "timezone": "Asia/Shanghai"}
     assert any(t["type"] == "deepseek" for t in data["types"])
 
 

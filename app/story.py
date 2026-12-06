@@ -49,11 +49,22 @@ def _timeline_text(events: list) -> str:
     return "\n".join(lines)
 
 
-def fingerprint(chapter_id: str, events: list) -> str:
+def fingerprint(conn, chapter_id: str, events: list) -> str:
+    """章节元数据（名称/类型/更新时间）+ 事件版本共同决定缓存是否有效。"""
+    chapter = conn.execute(
+        "SELECT name, kind, COALESCE(updated_at, '') AS updated_at"
+        " FROM chapters WHERE id = ?",
+        (chapter_id,),
+    ).fetchone()
     digest = hashlib.sha256()
-    digest.update(chapter_id.encode("utf-8"))
+    if chapter is not None:
+        digest.update(
+            f"{chapter_id}|{chapter['name']}|{chapter['kind']}|{chapter['updated_at']}".encode()
+        )
     for event in events:
-        digest.update(f"|{event['id']}@{event['updated_at']}".encode())
+        digest.update(
+            f"|{event['id']}@{event['updated_at']}@{event['title']}".encode()
+        )
     return digest.hexdigest()
 
 
@@ -111,27 +122,28 @@ def _story_view(row) -> dict:
 async def get_story(
     db, bundle, chapter_id: str, refresh: bool = False
 ) -> dict:
-    chapter = db.conn.execute(
-        "SELECT * FROM chapters WHERE id = ?", (chapter_id,)
-    ).fetchone()
-    if chapter is None:
-        raise api_error(404, "not_found", "章节不存在")
-
-    events = chapter_events(db.conn, chapter_id)
-    events_view = [_event_view(event) for event in events]
-    digest = fingerprint(chapter_id, events)
-
-    if not refresh:
-        cached = db.conn.execute(
-            "SELECT * FROM story_views WHERE fingerprint = ?", (digest,)
+    with db.read() as conn:
+        chapter = conn.execute(
+            "SELECT * FROM chapters WHERE id = ?", (chapter_id,)
         ).fetchone()
-        if cached is not None:
-            return {
-                "chapter": _chapter_view(chapter, len(events)),
-                "story": _story_view(cached),
-                "events": events_view,
-                "cached": True,
-            }
+        if chapter is None:
+            raise api_error(404, "not_found", "章节不存在")
+        events = chapter_events(conn, chapter_id)
+        events_view = [_event_view(event) for event in events]
+        digest = fingerprint(conn, chapter_id, events)
+        cached = None
+        if not refresh:
+            cached = conn.execute(
+                "SELECT * FROM story_views WHERE fingerprint = ?", (digest,)
+            ).fetchone()
+
+    if cached is not None:
+        return {
+            "chapter": _chapter_view(chapter, len(events)),
+            "story": _story_view(cached),
+            "events": events_view,
+            "cached": True,
+        }
 
     if events:
         try:
@@ -142,24 +154,24 @@ async def get_story(
     else:
         story = {"title": chapter["name"], "narrative": "这一章还没有事件，记几条再来。"}
 
-    db.conn.execute("DELETE FROM story_views WHERE fingerprint = ?", (digest,))
     view_id = uuid7()
     created_at = now_iso()
-    db.conn.execute(
-        "INSERT INTO story_views"
-        " (id, chapter_id, event_ids, title, narrative, fingerprint, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (
-            view_id,
-            chapter_id,
-            json.dumps([event["id"] for event in events], ensure_ascii=False),
-            story["title"],
-            story["narrative"],
-            digest,
-            created_at,
-        ),
-    )
-    db.conn.commit()
+    with db.write(immediate=True) as conn:
+        conn.execute("DELETE FROM story_views WHERE fingerprint = ?", (digest,))
+        conn.execute(
+            "INSERT INTO story_views"
+            " (id, chapter_id, event_ids, title, narrative, fingerprint, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                view_id,
+                chapter_id,
+                json.dumps([event["id"] for event in events], ensure_ascii=False),
+                story["title"],
+                story["narrative"],
+                digest,
+                created_at,
+            ),
+        )
     return {
         "chapter": _chapter_view(chapter, len(events)),
         "story": {

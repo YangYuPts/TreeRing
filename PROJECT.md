@@ -396,7 +396,7 @@ topics  ──< topic_probes >── entries
 #### 记录（entries）
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/entries` | 提交一条记录，返回 202 + entry_id，异步抽取 |
+| POST | `/entries` | 提交一条记录，返回 202 + entry_id，异步抽取（支持幂等键） |
 | GET | `/entries` | 分页列表（`?limit=&offset=&source_channel=`） |
 | GET | `/entries/{id}` | 单条详情，含关联事件 ID |
 | DELETE | `/entries/{id}` | 软删除，进入回收站（保留期内可恢复） |
@@ -407,13 +407,15 @@ topics  ──< topic_probes >── entries
   "content": "去年冬天我妈住院那阵子，我每天下班都往医院跑",
   "source_channel": "web",
   "session_id": "sess_xxx",
-  "client_created_at": "2026-12-03T10:00:00+08:00"
+  "client_created_at": "2026-12-03T10:00:00+08:00",
+  "idempotency_key": "可选：客户端去重键"
 }
 ```
 **响应 202**
 ```json
 { "entry_id": "uuid", "task_id": "task_xxx", "status": "accepted" }
 ```
+同一个 `idempotency_key`（或 `Idempotency-Key` 请求头）重复提交不会新建记录，而是返回原来的 `entry_id` 与最近的任务；AstrBot 或网络重试因此不会产生重复记忆。
 
 #### 事件（events）
 | 方法 | 路径 | 说明 |
@@ -453,7 +455,9 @@ topics  ──< topic_probes >── entries
 | GET | `/timeline` | 时间线视图（`?order=desc&cursor=&limit=&year=&chapter_id=&entity_id=`） |
 | GET | `/timeline/range` | 指定时间段（`?from=&to=`） |
 
-`year`（UTC 年份）、`chapter_id`、`entity_id` 三个筛选可组合，作用于分页与 `total/range` 统计；响应用 `filters` 回显当前筛选条件。
+`year`（**按用户时区的年份**）、`chapter_id`、`entity_id` 三个筛选可组合，作用于分页与 `total/range` 统计；响应用 `filters` 回显当前筛选条件。用户时区存于 `app_settings` 的 `ui.timezone`（默认 `Asia/Shanghai`）。
+
+`start_time` 为空的事件不会被丢掉：首屏（未筛选、未翻页）会把它们作为「时间待定」区追加在结果末尾，条目带 `time_unknown: true`。
 
 **GET /timeline 响应**
 ```json
@@ -466,6 +470,7 @@ topics  ──< topic_probes >── entries
       "time_precision": "month",
       "summary": "每日下班探视",
       "entity_names": ["母亲"],
+      "time_unknown": false,
       "chapters": [
         { "id": "uuid", "kind": "period", "name": "2025 年冬" },
         { "id": "uuid", "kind": "theme", "name": "家庭" }
@@ -476,6 +481,7 @@ topics  ──< topic_probes >── entries
   "total": 37,
   "range": { "oldest": "2019-03-01T00:00:00+00:00", "newest": "2025-12-01T00:00:00+00:00" },
   "updated_at": "2025-12-03T08:00:00+00:00",
+  "timezone": "Asia/Shanghai",
   "filters": { "year": 2025, "chapter_id": "uuid", "entity_id": null }
 }
 ```
@@ -589,7 +595,9 @@ topics  ──< topic_probes >── entries
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/health` | 健康检查（无需认证） |
-| GET | `/meta` | 版本、配置状态（AI 提供商、embedding 模型与维度） |
+| GET | `/meta` | 版本、配置状态（AI 提供商、embedding 模型与维度、时区、向量缓存状态） |
+| GET | `/tasks/{task_id}` | 任务状态（持久化在 `pipeline_jobs`，进程重启后仍可查） |
+| POST | `/tasks/{id}/retry` | 重试失败任务（重置退避计时并重新入队） |
 
 #### 设置（settings）
 | 方法 | 路径 | 说明 |

@@ -1,4 +1,7 @@
-"""回收站接口：列表、恢复、彻底删除、立即清理（PROJECT.md §5.2）。"""
+"""回收站接口：列表、恢复、彻底删除、立即清理（PROJECT.md §5.2）。
+
+P0：读走只读连接，写走单写者事务；恢复后的向量写入单独短事务。
+"""
 
 from __future__ import annotations
 
@@ -43,14 +46,15 @@ def _entry_item(row, retention: int) -> dict:
 def list_trash(request: Request) -> dict:
     db = request.app.state.db
     retention = trash.retention_days(request.app.state.store)
-    events = db.conn.execute(
-        "SELECT * FROM events WHERE status = 'deleted' AND deleted_at IS NOT NULL"
-        " ORDER BY deleted_at DESC"
-    ).fetchall()
-    entries = db.conn.execute(
-        "SELECT * FROM entries WHERE deleted_at IS NOT NULL"
-        " ORDER BY deleted_at DESC"
-    ).fetchall()
+    with db.read() as conn:
+        events = conn.execute(
+            "SELECT * FROM events WHERE status = 'deleted' AND deleted_at IS NOT NULL"
+            " ORDER BY deleted_at DESC"
+        ).fetchall()
+        entries = conn.execute(
+            "SELECT * FROM entries WHERE deleted_at IS NOT NULL"
+            " ORDER BY deleted_at DESC"
+        ).fetchall()
     return {
         "retention_days": retention,
         "events": [_event_item(row, retention) for row in events],
@@ -61,36 +65,38 @@ def list_trash(request: Request) -> dict:
 @router.post("/events/{event_id}/restore")
 async def restore_event(event_id: str, request: Request) -> dict:
     db = request.app.state.db
-    row = db.conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
-    if row is None or row["status"] != "deleted":
-        raise api_error(404, "not_found", "回收站里没有这个事件")
     now = now_iso()
-    db.conn.execute(
-        "UPDATE events SET status = 'active', deleted_at = NULL, updated_at = ?"
-        " WHERE id = ?",
-        (now, event_id),
-    )
-    entities = [
-        dict(item)
-        for item in db.conn.execute(
-            "SELECT en.name, en.entity_type FROM event_entities ee"
-            " JOIN entities en ON en.id = ee.entity_id WHERE ee.event_id = ?",
-            (event_id,),
-        ).fetchall()
-    ]
-    chapters.assign(db.conn, event_id, row["start_time"], row["time_precision"], entities)
-    db.conn.commit()
+    with db.write(immediate=True) as conn:
+        row = conn.execute(
+            "SELECT * FROM events WHERE id = ?", (event_id,)
+        ).fetchone()
+        if row is None or row["status"] != "deleted":
+            raise api_error(404, "not_found", "回收站里没有这个事件")
+        conn.execute(
+            "UPDATE events SET status = 'active', deleted_at = NULL, updated_at = ?"
+            " WHERE id = ?",
+            (now, event_id),
+        )
+        entities = [
+            dict(item)
+            for item in conn.execute(
+                "SELECT en.name, en.entity_type FROM event_entities ee"
+                " JOIN entities en ON en.id = ee.entity_id WHERE ee.event_id = ?",
+                (event_id,),
+            ).fetchall()
+        ]
+        chapters.assign(conn, event_id, row["start_time"], row["time_precision"], entities)
 
     if db.vector_enabled:
         text = f"{row['title']}\n{row['description'] or ''}".strip()
         try:
             vector = await request.app.state.bundle.embed(text)
-            db.conn.execute("DELETE FROM vec_events WHERE event_id = ?", (event_id,))
-            db.conn.execute(
-                "INSERT INTO vec_events (event_id, embedding) VALUES (?, ?)",
-                (event_id, pack(vector)),
-            )
-            db.conn.commit()
+            with db.write() as conn:
+                conn.execute("DELETE FROM vec_events WHERE event_id = ?", (event_id,))
+                conn.execute(
+                    "INSERT INTO vec_events (event_id, embedding) VALUES (?, ?)",
+                    (event_id, pack(vector)),
+                )
         except Exception:  # noqa: BLE001 - 向量只是缓存，失败不影响恢复
             pass
     return {"event_id": event_id, "status": "active"}
@@ -99,37 +105,41 @@ async def restore_event(event_id: str, request: Request) -> dict:
 @router.post("/entries/{entry_id}/restore")
 def restore_entry(entry_id: str, request: Request) -> dict:
     db = request.app.state.db
-    row = db.conn.execute(
-        "SELECT id FROM entries WHERE id = ? AND deleted_at IS NOT NULL", (entry_id,)
-    ).fetchone()
-    if row is None:
-        raise api_error(404, "not_found", "回收站里没有这条记录")
-    db.conn.execute("UPDATE entries SET deleted_at = NULL WHERE id = ?", (entry_id,))
-    db.conn.commit()
+    with db.write(immediate=True) as conn:
+        row = conn.execute(
+            "SELECT id FROM entries WHERE id = ? AND deleted_at IS NOT NULL",
+            (entry_id,),
+        ).fetchone()
+        if row is None:
+            raise api_error(404, "not_found", "回收站里没有这条记录")
+        conn.execute("UPDATE entries SET deleted_at = NULL WHERE id = ?", (entry_id,))
     return {"entry_id": entry_id, "status": "active"}
 
 
 @router.delete("/events/{event_id}")
 def purge_event(event_id: str, request: Request) -> dict:
     db = request.app.state.db
-    row = db.conn.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
-    if row is None or row["status"] != "deleted":
-        raise api_error(404, "not_found", "回收站里没有这个事件")
-    trash.hard_delete_event(db.conn, event_id)
-    db.conn.commit()
+    with db.write(immediate=True) as conn:
+        row = conn.execute(
+            "SELECT * FROM events WHERE id = ?", (event_id,)
+        ).fetchone()
+        if row is None or row["status"] != "deleted":
+            raise api_error(404, "not_found", "回收站里没有这个事件")
+        trash.hard_delete_event(conn, event_id)
     return {"event_id": event_id, "status": "purged"}
 
 
 @router.delete("/entries/{entry_id}")
 def purge_entry(entry_id: str, request: Request) -> dict:
     db = request.app.state.db
-    row = db.conn.execute(
-        "SELECT id FROM entries WHERE id = ? AND deleted_at IS NOT NULL", (entry_id,)
-    ).fetchone()
-    if row is None:
-        raise api_error(404, "not_found", "回收站里没有这条记录")
-    trash.hard_delete_entry(db.conn, entry_id)
-    db.conn.commit()
+    with db.write(immediate=True) as conn:
+        row = conn.execute(
+            "SELECT id FROM entries WHERE id = ? AND deleted_at IS NOT NULL",
+            (entry_id,),
+        ).fetchone()
+        if row is None:
+            raise api_error(404, "not_found", "回收站里没有这条记录")
+        trash.hard_delete_entry(conn, entry_id)
     return {"entry_id": entry_id, "status": "purged"}
 
 

@@ -86,11 +86,22 @@
         删除经历前二次确认
       </label>
       <div class="roles-grid">
+        <label class="field">时区（IANA 名称，决定年份与季节的归属）
+          <input id="timezone" type="text" placeholder="Asia/Shanghai" list="timezone-list">
+        </label>
+        <datalist id="timezone-list">
+          <option value="Asia/Shanghai"></option>
+          <option value="Asia/Tokyo"></option>
+          <option value="Asia/Singapore"></option>
+          <option value="Europe/London"></option>
+          <option value="America/New_York"></option>
+          <option value="UTC"></option>
+        </datalist>
         <label class="field">回收站保留天数
           <input id="trash-days" type="number" min="0" max="3650">
         </label>
       </div>
-      <p class="hint">0 表示不自动清理；彻底删除始终需要确认。</p>
+      <p class="hint">0 表示不自动清理；彻底删除始终需要确认。时间线条目按此时区显示年份与「时间待定」。</p>
     </section>
 
     <div class="actions">

@@ -16,3 +16,4 @@ class EntryCreate(BaseModel):
     client_created_at: str | None = None
     device_id: str | None = None
     metadata: dict[str, Any] | None = None
+    idempotency_key: str | None = Field(default=None, max_length=128)

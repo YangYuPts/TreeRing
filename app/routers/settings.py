@@ -9,6 +9,7 @@ v2 结构（参考 AstrBot 的服务提供商页）：
 from __future__ import annotations
 
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -69,6 +70,7 @@ class TrashSpec(BaseModel):
 
 class UiSpec(BaseModel):
     confirm_delete: bool = True
+    timezone: str | None = Field(default=None, max_length=64)
 
 
 class SettingsPatch(BaseModel):
@@ -158,8 +160,29 @@ async def update_settings(body: SettingsPatch, request: Request) -> dict:
     settings = request.app.state.settings
     changes = body.model_dump(exclude_unset=True)
     old = store.effective()
+
+    def precheck(candidate: dict, keys: dict[str, str]) -> None:
+        """P0：先把候选设置构建成 provider，成功才落库。"""
+        zone = (candidate.get("ui") or {}).get("timezone") or "Asia/Shanghai"
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"时区名称不合法：{zone!r}") from exc
+        by_id = {p["id"]: p for p in candidate["providers"]}
+        roles = candidate["roles"]
+        for provider_id in [
+            roles["chat_primary"],
+            *roles["chat_fallbacks"],
+            roles["embedding"],
+        ]:
+            if not provider_id:
+                continue
+            spec = by_id[provider_id]
+            key = keys.get(provider_id) or store.key_for(provider_id)
+            build_provider(spec, key, settings)
+
     try:
-        cfg = store.patch(changes)
+        cfg = store.patch(changes, precheck=precheck)
     except ValueError as exc:
         raise api_error(400, "invalid_settings", str(exc)) from exc
     try:
@@ -169,13 +192,26 @@ async def update_settings(body: SettingsPatch, request: Request) -> dict:
 
     request.app.state.bundle = bundle
     request.app.state.worker.set_provider(bundle)
+    request.app.state.worker.set_timezone(cfg["ui"].get("timezone") or "Asia/Shanghai")
     db = request.app.state.db
-    old_dim = old["embedding"].get("dim")
-    new_dim = cfg["embedding"].get("dim")
-    if new_dim and new_dim != old_dim:
-        # 维度变了：vec 表是缓存（P7），直接重建；旧向量需跑 reembed_all 补齐
-        db.ensure_vec(int(new_dim))
-    return _view(store, cfg)
+    old_embedding = old.get("embedding") or {}
+    new_embedding = cfg.get("embedding") or {}
+    new_dim = new_embedding.get("dim")
+    new_model = new_embedding.get("model")
+    rebuilt = False
+    if new_dim and (
+        new_dim != old_embedding.get("dim")
+        or new_model != old_embedding.get("model")
+    ):
+        # 维度或模型变了：vec 表是缓存（P7/H0），重建后需要重新嵌入
+        rebuilt = db.ensure_vec(int(new_dim), new_model)
+    view = _view(store, cfg)
+    view["vector"] = {
+        "model": db.embed_model,
+        "dim": db.embed_dim,
+        "rebuilt": rebuilt,
+    }
+    return view
 
 
 def _provider_for_test(request: Request, provider_id: str) -> tuple[dict, Any]:

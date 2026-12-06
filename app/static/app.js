@@ -14,6 +14,7 @@ const state = {
   chapterKind: "all",
   years: [],
   filters: { year: null, chapter_id: "", entity_id: "", entity_name: "" },
+  timezone: "Asia/Shanghai",
   detail: null, // 抽屉里正在看的事件
 };
 
@@ -61,29 +62,48 @@ async function api(path, options = {}) {
 
 /* ---------- 时间格式 ---------- */
 
+function tzParts(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const formatter = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: state.timezone || "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const parts = {};
+  for (const part of formatter.formatToParts(date)) parts[part.type] = part.value;
+  return {
+    year: parts.year,
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: parts.hour === "24" ? "00" : parts.hour,
+    minute: parts.minute,
+  };
+}
+
 function fmtWhen(item) {
   if (!item.start_time) return "时间未知";
-  const iso = item.start_time;
-  const year = iso.slice(0, 4);
-  const month = iso.slice(5, 7);
-  const day = iso.slice(8, 10);
+  const t = tzParts(item.start_time);
+  if (!t) return "时间未知";
   const precision = item.time_precision;
-  if (precision === "year") return `${year} 年`;
-  if (precision === "month") return `${year} 年 ${Number(month)} 月`;
-  if (precision === "day") return `${year} 年 ${Number(month)} 月 ${Number(day)} 日`;
-  if (precision === "range") return `${year} 年 ${Number(month)} 月起`;
-  return `${year} 年 ${Number(month)} 月 ${Number(day)} 日 ${iso.slice(11, 16)}`;
+  if (precision === "year") return `${t.year} 年`;
+  if (precision === "month") return `${t.year} 年 ${t.month} 月`;
+  if (precision === "day") return `${t.year} 年 ${t.month} 月 ${t.day} 日`;
+  if (precision === "range") return `${t.year} 年 ${t.month} 月起`;
+  return `${t.year} 年 ${t.month} 月 ${t.day} 日 ${t.hour}:${t.minute}`;
 }
 
 function fmtShort(item) {
-  const iso = item.start_time;
-  if (!iso) return "—";
-  if (item.time_precision === "year") return iso.slice(0, 4);
-  if (item.time_precision === "month") return `${Number(iso.slice(5, 7))} 月`;
-  if (item.time_precision === "day") {
-    return `${Number(iso.slice(5, 7))} 月 ${Number(iso.slice(8, 10))} 日`;
-  }
-  return `${Number(iso.slice(5, 7))} 月 ${Number(iso.slice(8, 10))} 日`;
+  if (!item.start_time) return "待定";
+  const t = tzParts(item.start_time);
+  if (!t) return "待定";
+  if (item.time_precision === "year") return t.year;
+  if (item.time_precision === "month") return `${t.month} 月`;
+  return `${t.month} 月 ${t.day} 日`;
 }
 
 function relDate(iso) {
@@ -297,9 +317,18 @@ function itemNode(item) {
 function renderTimeline() {
   const list = $("items");
   list.textContent = "";
+  const unknown = state.items.filter((item) => item.time_unknown || !item.start_time);
+  const known = state.items.filter((item) => !unknown.includes(item));
+  if (unknown.length) {
+    const marker = document.createElement("li");
+    marker.className = "year-marker";
+    marker.innerHTML = "<span>时间待定</span>";
+    list.appendChild(marker);
+    for (const item of unknown) list.appendChild(itemNode(item));
+  }
   let lastYear = null;
-  for (const item of state.items) {
-    const year = item.start_time ? item.start_time.slice(0, 4) : "未知时间";
+  for (const item of known) {
+    const year = tzParts(item.start_time)?.year || "未知时间";
     if (year !== lastYear) {
       const marker = document.createElement("li");
       marker.className = "year-marker";
@@ -343,6 +372,7 @@ async function loadTimeline(reset = false) {
     }
     if (state.filters.entity_id) params.set("entity_id", state.filters.entity_id);
     const data = await api(`/api/v1/timeline?${params.toString()}`);
+    if (data.timezone) state.timezone = data.timezone;
     state.items = state.items.concat(data.items);
     state.cursor = data.next_cursor;
     state.hasMore = Boolean(data.next_cursor);
