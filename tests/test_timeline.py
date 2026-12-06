@@ -24,6 +24,8 @@ def test_timeline_cursor_pagination(client):
     first = client.get("/api/v1/timeline?limit=2", headers=HEADERS).json()
     assert len(first["items"]) == 2
     assert first["next_cursor"]
+    assert first["total"] >= 3
+    assert first["range"]["oldest"] and first["range"]["newest"]
 
     second = client.get(
         f"/api/v1/timeline?limit=2&cursor={first['next_cursor']}", headers=HEADERS

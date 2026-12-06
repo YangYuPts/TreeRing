@@ -88,6 +88,7 @@
 | D059 | 2026-12-06 | 启动兜底：`effective()` 迁移旧版 `primary/fallback/embedding` 时改用迁移出的角色，而不是环境默认角色；提供商/角色数据损坏或与默认值错配时记 warning 并回退（角色按提供商顺序重新推断），不让整个应用启动失败 | 旧库三件套 + `FAKE_AI=1` 混用会得到 `fake-chat` 角色配 `default-chat` 提供商，`normalize_roles` 抛错导致 uvicorn 启动失败；设置数据是可修复的配置，不应阻断服务 | 本次实现 |
 | D060 | 2026-12-06 | 供应商类型改为 `app/vendors.py` 预设表（16 种：DeepSeek/OpenAI/Anthropic/Gemini/Moonshot/百炼/智谱/硅基流动/OpenRouter/Groq/xAI/Mistral/Ollama/LM Studio/自定义兼容/假模型），每项带协议、默认 Base URL、常见模型；切换类型自动切换 Base URL；`POST /settings/models/available` 用表单里的类型/地址/Key 现场读取账号模型（OpenAI 兼容 `/models`、Ollama `/api/tags`、Anthropic `/v1/models`、Gemini `/v1beta/models`），设置页用下拉选择而不是手写；新增原生 `AnthropicProvider`（Messages API）与 `GeminiProvider`（generateContent/embedContent） | 用户要求「类型包含常见供应商、切换类型同时切换 baseurl、填 Key 后可读取可用模型让用户选择」；手填模型名易错且各网关模型集不同；原生协议无法用 OpenAI 兼容层覆盖 | 本次实现 |
 | D061 | 2026-12-06 | 设置页拆成「对话模型 / 嵌入模型」两块，各有独立添加入口；添加弹窗里用途由入口决定（弹窗内不再选用途），字段顺序改为 Base URL → API Key → 模型 | 用户要求「Key 输入框放到选模型下拉框前面」「嵌入模型和对话模型用两个不同区域和入口」；先填 Key 才能读模型，顺序应与之匹配；分区也减少把对话模型误配成嵌入 | 本次实现 |
+| D062 | 2026-12-06 | 时间线页（`/timeline`）按「纪念册」方向重做：首屏先看**故事目录**（时期/主题章节卡片），下面才是按年份分组的全部记录；年份标题吸顶、cursor 无限滚动、点条目开右侧详情抽屉（来源原话/章节/修正次数）；`GET /timeline` 增加 `total`、`range`、`updated_at`，`GET /chapters` 增加 `preview`（最近一条事件标题） | 用户选定「年轮/纪念册」风格、首屏故事目录、移动端暂缓；原页面是扁平 50 条列表，无分组/无分页/编辑要手打 ISO；概览与预览需要后端补字段，避免前端多次请求 | 本次实现（P0+P1 的浏览部分） |
 
 ---
 

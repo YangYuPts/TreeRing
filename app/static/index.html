@@ -3,67 +3,102 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TreeRing · 人生时间线</title>
+  <title>TreeRing · 纪念册</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="book-body">
   <header class="topbar">
     <div class="brand">
       <span class="ring" aria-hidden="true"></span>
       <h1>TreeRing</h1>
-      <span class="tagline">人生时间线 · 本地优先</span>
+      <span class="tagline">人生纪念册 · 本地优先</span>
     </div>
-    <div class="auth">
-      <input id="token" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
-      <button id="save-token" type="button">保存</button>
-      <span id="auth-state" class="hint"></span>
-      <a class="back-link" href="/" title="回到聊天">💬 聊天</a>
-      <a class="back-link" href="/trash" title="回收站">♻ 回收站</a>
-      <a class="back-link" href="/settings" title="模型设置">⚙ 设置</a>
-    </div>
+    <nav class="nav" aria-label="导航">
+      <a href="/" title="回到聊天">💬 聊天</a>
+      <button id="open-search" type="button" class="ghost">🔍 搜索</button>
+      <a href="/trash" title="回收站">♻ 回收站</a>
+      <a href="/settings" title="模型设置">⚙ 设置</a>
+      <button id="open-token" type="button" class="ghost" title="认证令牌">🔑</button>
+    </nav>
   </header>
 
-  <main>
-    <section class="compose" aria-label="记录">
-      <textarea id="content" rows="3"
-        placeholder="记点什么，比如：去年冬天我妈住院那阵子，我每天下班都往医院跑"></textarea>
-      <div class="compose-actions">
-        <span id="status" class="status" role="status"></span>
-        <button id="submit" type="button" class="primary">记下</button>
+  <main class="book">
+    <section class="hero">
+      <p class="kicker">TREERING · 纪念册</p>
+      <h1>你的人生时间线</h1>
+      <p id="hero-meta" class="hero-meta">正在翻页…</p>
+      <div class="hero-actions">
+        <button id="open-compose" type="button" class="primary">✎ 写一件新事</button>
+        <button id="refresh" type="button" class="ghost">刷新</button>
       </div>
     </section>
 
-    <section class="search" aria-label="检索">
+    <section id="search-panel" class="search-panel" aria-label="检索" hidden>
       <div class="search-row">
         <input id="search-input" type="search" autocomplete="off"
           placeholder="搜搜看，比如：住院那段日子">
-        <button id="search-btn" type="button">搜索</button>
-        <button id="search-clear" type="button" class="ghost" hidden>清除</button>
+        <button id="search-btn" type="button" class="primary">搜索</button>
+        <button id="search-close" type="button" class="ghost">关闭</button>
       </div>
       <p id="search-state" class="hint" role="status"></p>
       <ul id="search-results" class="items"></ul>
     </section>
 
-    <section class="timeline" aria-label="时间线">
-      <div class="timeline-head">
-        <h2>时间线</h2>
-        <button id="refresh" type="button">刷新</button>
+    <section class="stories" aria-label="故事目录">
+      <div class="section-head">
+        <h2>故事目录</h2>
+        <div class="tabs" role="tablist" aria-label="章节类型">
+          <button type="button" class="tab active" data-kind="all">全部</button>
+          <button type="button" class="tab" data-kind="period">时期</button>
+          <button type="button" class="tab" data-kind="theme">主题</button>
+        </div>
       </div>
-      <ol id="items" class="items"></ol>
+      <div id="chapter-grid" class="chapter-grid"></div>
+      <p id="chapters-empty" class="empty" hidden>
+        再记几件事，AI 会按时期和主题把它们归成章节，故事就从这里长出来。
+      </p>
+    </section>
+
+    <section class="timeline" aria-label="全部记录">
+      <div class="section-head">
+        <h2>全部记录</h2>
+        <span id="timeline-count" class="hint"></span>
+      </div>
+      <ol id="items" class="items timeline-items"></ol>
       <p id="empty" class="empty" hidden>还没有记录。写下第一件小事吧。</p>
+      <div id="sentinel" class="sentinel" hidden><span class="spinner" aria-hidden="true"></span></div>
     </section>
   </main>
 
-  <dialog id="editor" class="editor">
-    <form method="dialog" id="editor-form">
+  <div id="drawer-overlay" class="drawer-overlay" hidden></div>
+  <aside id="drawer" class="drawer" aria-label="事件详情" hidden>
+    <button id="drawer-close" type="button" class="drawer-close" aria-label="关闭">×</button>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <dialog id="compose-dialog" class="sheet">
+    <form method="dialog" class="sheet-body" id="compose-form">
+      <h3>写一件新事</h3>
+      <textarea id="content" rows="4"
+        placeholder="记点什么，比如：去年冬天我妈住院那阵子，我每天下班都往医院跑"></textarea>
+      <div class="sheet-actions">
+        <span id="status" class="status" role="status"></span>
+        <button id="compose-cancel" type="button" class="ghost">取消</button>
+        <button id="compose-submit" type="button" class="primary">记下</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="editor" class="sheet">
+    <form method="dialog" id="editor-form" class="sheet-body">
       <h3>修正事件</h3>
-      <label>标题
+      <label class="field">标题
         <input id="edit-title" type="text" maxlength="200">
       </label>
-      <label>开始时间（ISO 8601，可留空）
+      <label class="field">开始时间（ISO 8601，可留空）
         <input id="edit-start" type="text" placeholder="2025-12-01T00:00:00+08:00">
       </label>
-      <label>时间精度
+      <label class="field">时间精度
         <select id="edit-precision">
           <option value="exact">exact</option>
           <option value="day">day</option>
@@ -74,39 +109,52 @@
         </select>
       </label>
       <p id="edit-meta" class="hint"></p>
-      <div class="editor-actions">
+      <div class="sheet-actions">
         <button id="edit-delete" type="button" class="ghost danger">删除这条经历</button>
-        <button id="edit-cancel" type="button">取消</button>
+        <button id="edit-cancel" type="button" class="ghost">取消</button>
         <button id="edit-save" type="button" class="primary">保存修正</button>
       </div>
     </form>
   </dialog>
 
-  <dialog id="followup" class="editor followup">
-    <div class="followup-body">
+  <dialog id="followup" class="sheet">
+    <div class="sheet-body">
       <h3>AI 想再问一句</h3>
       <p id="followup-question" class="followup-q"></p>
       <textarea id="followup-answer" rows="2"
         placeholder="想到了就说；不想说就点「先不聊」"></textarea>
       <p id="followup-note" class="hint" role="status"></p>
-      <div class="editor-actions">
+      <div class="sheet-actions">
         <button id="followup-skip" type="button" class="ghost">先不聊</button>
         <button id="followup-send" type="button" class="primary">回答</button>
       </div>
     </div>
   </dialog>
 
-  <dialog id="confirm-delete" class="editor confirm-delete">
-    <div class="followup-body">
+  <dialog id="confirm-delete" class="sheet">
+    <div class="sheet-body">
       <h3>删除这条经历？</h3>
       <p id="confirm-delete-text" class="hint"></p>
       <label class="check-row">
         <input id="confirm-delete-remember" type="checkbox">
         以后都不提示（可在设置页重新开启）
       </label>
-      <div class="editor-actions">
+      <div class="sheet-actions">
         <button id="confirm-delete-cancel" type="button" class="ghost">取消</button>
         <button id="confirm-delete-ok" type="button" class="danger">删除</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="token-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3>认证令牌</h3>
+      <p class="hint">填服务器 `.env` 里的 AUTH_TOKEN，只保存在这台浏览器。</p>
+      <input id="token-input" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
+      <p id="token-note" class="hint" role="status"></p>
+      <div class="sheet-actions">
+        <button id="token-cancel" type="button" class="ghost">取消</button>
+        <button id="token-save" type="button" class="primary">保存</button>
       </div>
     </div>
   </dialog>

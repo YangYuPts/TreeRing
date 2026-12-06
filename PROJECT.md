@@ -470,9 +470,13 @@ topics  ──< topic_probes >── entries
       ]
     }
   ],
-  "next_cursor": "cursor_xxx"
+  "next_cursor": "cursor_xxx",
+  "total": 37,
+  "range": { "oldest": "2019-03-01T00:00:00+00:00", "newest": "2025-12-01T00:00:00+00:00" },
+  "updated_at": "2025-12-03T08:00:00+00:00"
 }
 ```
+`total/range/updated_at` 供页面做概览（共多少件、覆盖哪些年、最近更新），与分页无关，每次请求都返回全量统计。
 
 #### 章节（chapters）
 | 方法 | 路径 | 说明 |

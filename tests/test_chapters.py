@@ -38,6 +38,8 @@ def test_event_gets_period_and_theme_chapters(client):
     names = {item["name"] for item in chapters}
     assert kinds == {"period", "theme"}
     assert "家庭" in names  # 母亲 -> person -> 家庭
+    assert all("preview" in item for item in chapters)
+    assert any(item["preview"] for item in chapters)
     assert "健康" in names  # 医院 -> place -> 健康
     assert all(item["event_count"] >= 1 for item in chapters)
 

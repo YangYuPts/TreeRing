@@ -369,3 +369,221 @@ button.ghost:hover { border-color: var(--accent); }
   .form-grid { grid-template-columns: 1fr; }
   .provider-row { flex-direction: column; align-items: flex-start; }
 }
+
+/* ================= 纪念册页面（时间线） ================= */
+
+.book { max-width: 900px; margin: 0 auto; padding: 10px 20px 90px; }
+
+.nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.nav a, .nav button { font-size: 14px; }
+.nav a { color: var(--muted); text-decoration: none; padding: 5px 9px; border-radius: 6px; }
+.nav a:hover { color: var(--ink); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+.hero { padding: 26px 0 18px; border-bottom: 1px solid var(--line); margin-bottom: 30px; }
+.hero h1 {
+  font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", Georgia, serif;
+  font-size: clamp(30px, 4.4vw, 44px);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  margin: 0 0 10px;
+}
+.kicker {
+  margin: 0 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.hero-meta { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
+.hero-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.section-head h2 {
+  font-family: "Songti SC", "Source Han Serif SC", Georgia, serif;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  margin: 0;
+}
+
+.tabs { display: flex; gap: 4px; }
+.tab { font-size: 13px; padding: 4px 11px; border-radius: 999px; background: transparent; color: var(--muted); }
+.tab.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+.stories { margin-bottom: 38px; }
+
+.chapter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.chapter-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 18px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  color: inherit;
+  text-decoration: none;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.chapter-card.theme { border-left-color: #7c9a92; }
+.chapter-card:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgb(0 0 0 / 0.09); }
+.chapter-kind { font-size: 11px; letter-spacing: 0.18em; color: var(--muted); }
+.chapter-name { font-family: "Songti SC", "Source Han Serif SC", Georgia, serif; font-size: 21px; }
+.chapter-meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chapter-preview {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.timeline-items { position: relative; }
+.timeline-items::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--line);
+}
+.book .item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 16px;
+  padding: 13px 8px 13px 28px;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.book .item:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.book .dot {
+  position: absolute;
+  left: 3px;
+  top: 21px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--bg);
+}
+.book .item .when { font-size: 12px; padding-top: 3px; }
+.book .item .title { font-size: 16px; }
+.book .item .summary { font-size: 13.5px; }
+.book .empty { padding: 30px 0; }
+
+.year-marker {
+  position: sticky;
+  top: 52px;
+  z-index: 2;
+  padding: 12px 0 8px;
+  margin-left: 22px;
+  font-family: "Songti SC", "Source Han Serif SC", Georgia, serif;
+  font-size: 27px;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  background: linear-gradient(var(--bg) 74%, transparent);
+}
+
+.sentinel { display: flex; justify-content: center; padding: 22px; }
+.spinner {
+  width: 18px; height: 18px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: tr-spin 0.8s linear infinite;
+}
+@keyframes tr-spin { to { transform: rotate(360deg); } }
+
+.search-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 28px;
+}
+.search-panel .search-row { display: flex; gap: 8px; }
+.search-panel .search-row input { flex: 1; }
+
+.drawer-overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.3); z-index: 60; }
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(460px, 94vw);
+  z-index: 61;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: -24px 0 60px rgb(0 0 0 / 0.14);
+  overflow-y: auto;
+  padding: 30px 26px 48px;
+}
+.drawer h2 {
+  font-family: "Songti SC", "Source Han Serif SC", Georgia, serif;
+  font-size: 27px;
+  font-weight: 600;
+  margin: 4px 0 12px;
+}
+.drawer-close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  border: 0;
+  background: transparent;
+  font-size: 24px;
+  line-height: 1;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px 8px;
+}
+.drawer-close:hover { color: var(--ink); }
+.drawer-summary { color: var(--ink); line-height: 1.8; margin: 0 0 14px; }
+.drawer-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.drawer h3 {
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 24px 0 10px;
+}
+.drawer-facts { display: grid; gap: 8px; margin: 16px 0 0; }
+.drawer-facts div { display: flex; gap: 12px; font-size: 13px; }
+.drawer-facts dt { color: var(--muted); min-width: 44px; margin: 0; }
+.drawer-facts dd { margin: 0; }
+.entry-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.entry-text { margin: 0; font-size: 14px; line-height: 1.75; }
+.entry-meta { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+.drawer-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+body.drawer-open { overflow: hidden; }
+
+.sheet {
+  width: min(540px, 92vw);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  padding: 0;
+}
+.sheet::backdrop { background: rgb(0 0 0 / 0.35); }
+.sheet-body { padding: 22px; }
+.sheet-body h3 {
+  margin: 0 0 14px;
+  font-family: "Songti SC", "Source Han Serif SC", Georgia, serif;
+  font-size: 21px;
+  font-weight: 600;
+}
+.sheet-body textarea { width: 100%; resize: vertical; }
+.sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+.sheet-actions .status { margin-right: auto; }

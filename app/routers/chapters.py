@@ -22,8 +22,16 @@ def list_chapters(
     db = request.app.state.db
     sql = (
         "SELECT c.*,"
-        " (SELECT COUNT(*) FROM event_chapters ec WHERE ec.chapter_id = c.id)"
-        " AS event_count FROM chapters c"
+        " (SELECT COUNT(*) FROM event_chapters ec"
+        "   JOIN events e ON e.id = ec.event_id"
+        "   WHERE ec.chapter_id = c.id"
+        "     AND e.status NOT IN ('deleted', 'merged')) AS event_count,"
+        " (SELECT e.title FROM event_chapters ec"
+        "   JOIN events e ON e.id = ec.event_id"
+        "   WHERE ec.chapter_id = c.id"
+        "     AND e.status NOT IN ('deleted', 'merged')"
+        "   ORDER BY e.start_time DESC NULLS LAST LIMIT 1) AS preview"
+        " FROM chapters c"
     )
     params: list = []
     if kind:
@@ -39,6 +47,8 @@ def list_chapters(
                 "name": row["name"],
                 "time_start": row["time_start"],
                 "time_end": row["time_end"],
+                "summary": row["summary"],
+                "preview": row["preview"],
                 "coverage_score": row["coverage_score"],
                 "event_count": row["event_count"],
             }

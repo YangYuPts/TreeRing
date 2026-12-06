@@ -88,9 +88,17 @@ def timeline(
     chapter_map = chapters.for_events(
         db.conn, [row["event_id"] for row in rows]
     )
+    overview = db.conn.execute(
+        "SELECT COUNT(*) AS total, MIN(e.start_time) AS oldest,"
+        " MAX(e.start_time) AS newest, MAX(e.updated_at) AS updated"
+        " FROM events e WHERE e.status NOT IN ('deleted', 'merged')"
+    ).fetchone()
     return {
         "items": [_item(row, chapter_map) for row in rows],
         "next_cursor": next_cursor,
+        "total": overview["total"],
+        "range": {"oldest": overview["oldest"], "newest": overview["newest"]},
+        "updated_at": overview["updated"],
     }
 
 

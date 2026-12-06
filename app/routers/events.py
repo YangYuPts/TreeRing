@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from app import chapters
 from app.auth import require_token
 from app.errors import api_error
 from app.schemas.events import EventPatch
@@ -105,8 +106,13 @@ def get_event(event_id: str, request: Request) -> dict:
             (event_id,),
         ).fetchall()
     ]
-    return {**_event_dict(row), "entries": entries, "entities": entities,
-            "revisions": revisions}
+    return {
+        **_event_dict(row),
+        "entries": entries,
+        "entities": entities,
+        "revisions": revisions,
+        "chapters": chapters.for_events(db.conn, [event_id]).get(event_id, []),
+    }
 
 
 @router.patch("/{event_id}")
