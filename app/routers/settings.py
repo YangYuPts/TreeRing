@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from ai.bundle import build_bundle, build_provider
 from app.auth import require_token
 from app.errors import api_error
+from app.model_listing import fetch_models
 from app.models_catalog import catalog
 from app.settings_store import (
     TYPE_LABELS,
@@ -24,6 +25,7 @@ from app.settings_store import (
     normalize_provider,
     provider_key_env,
 )
+from app.vendors import VENDORS, protocol_of
 
 router = APIRouter(
     prefix="/api/v1/settings",
@@ -40,7 +42,7 @@ class ProviderIn(BaseModel):
         description="小写字母/数字/-/_，最长 32",
     )
     kind: Literal["chat", "embedding"] = "chat"
-    type: Literal["fake", "deepseek", "ollama", "openai_compat"]
+    type: str = Field(default="deepseek", max_length=40)
     name: str = Field(default="", max_length=60)
     base_url: str = Field(default="", max_length=500)
     model: str = Field(default="", max_length=200)
@@ -83,6 +85,13 @@ class TestRequest(BaseModel):
     provider_id: str | None = None
 
 
+class ModelListIn(BaseModel):
+    type: str = Field(default="deepseek", max_length=40)
+    base_url: str = Field(default="", max_length=500)
+    api_key: str | None = Field(default=None, max_length=500)
+    provider_id: str | None = None
+
+
 def _view(store: ConfigStore, cfg: dict) -> dict:
     providers = []
     for provider in cfg["providers"]:
@@ -100,8 +109,35 @@ def _view(store: ConfigStore, cfg: dict) -> dict:
         "trash": cfg["trash"],
         "ui": cfg["ui"],
         "api_key": store.api_key_status(),
-        "types": [{"type": key, "label": label} for key, label in TYPE_LABELS.items()],
+        "types": [{"type": key, "label": meta["label"]} for key, meta in VENDORS.items()],
+        "vendors": [
+            {
+                "type": key,
+                "label": meta["label"],
+                "protocol": meta["protocol"],
+                "base_url": meta["base_url"],
+                "note": meta.get("note") or "",
+                "models": meta.get("models") or [],
+            }
+            for key, meta in VENDORS.items()
+        ],
     }
+
+
+@router.post("/models/available")
+async def available_models(body: ModelListIn, request: Request) -> dict:
+    """用当前表单里的类型 / 地址 / Key 现场读取该账号可用的模型。"""
+    store: ConfigStore = request.app.state.store
+    if body.type not in VENDORS:
+        raise api_error(400, "invalid_settings", f"未知的供应商类型：{body.type!r}")
+    api_key = (body.api_key or "").strip()
+    if not api_key and body.provider_id:
+        api_key = store.key_for(body.provider_id)
+    try:
+        models = await fetch_models(body.type, body.base_url, api_key)
+    except Exception as exc:  # noqa: BLE001 - 网络/鉴权错误要回显给用户
+        return {"models": [], "error": f"{type(exc).__name__}: {exc}"}
+    return {"models": models, "protocol": protocol_of(body.type)}
 
 
 @router.get("")

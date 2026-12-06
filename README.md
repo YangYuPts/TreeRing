@@ -93,7 +93,9 @@ uv run uvicorn app.main:app --port 8000 --reload
    ```
 2. 打开右上角 **⚙ 设置**（<http://127.0.0.1:8000/settings>）：
    - 「模型服务」里已带两条默认项：`default-chat`（DeepSeek 对话）与 `default-embedding`（Ollama 嵌入），也可以点「添加提供商」建多条；
-   - 每条提供商填 类型 / 地址 / 模型名；展开「高级参数」可改温度、最大 token、超时与自定义请求体（JSON）；
+   - 「类型」下拉里有常见供应商：DeepSeek、OpenAI、Anthropic Claude、Google Gemini、Moonshot、阿里百炼、智谱、硅基流动、OpenRouter、Groq、xAI、Mistral、Ollama、LM Studio 与自定义 OpenAI 兼容；**切换类型会自动填好该家的 Base URL**；
+   - 填好 Base URL 与 API Key 后点 **「读取模型」**，会用你的账号现场拉取可用模型并放进下拉框，选一个即可（本机 Ollama / LM Studio 不用 Key）；没有想要的模型时选「其它（手动输入）」；
+   - 展开「高级参数」可改温度、最大 token、超时与自定义请求体（JSON）；
    - 保存后点该条的「测试」，确认对话或嵌入连通；
    - 在「角色绑定」里指定主对话、备用对话（可勾多条做多级回退）与嵌入模型；
    - 每条提供商的 Key 单独保存：点「编辑」填 Key 再保存，会写入服务器本地 `.env` 的 `TREERING_KEY_<ID>`，数据库里没有明文，设置页只回显末四位。

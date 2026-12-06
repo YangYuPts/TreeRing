@@ -10,6 +10,7 @@ const state = {
   providers: [],
   roles: { chat_primary: null, chat_fallbacks: [], embedding: null },
   types: [],
+  vendors: [],
   catalog: { chat: [], embedding: [] },
 };
 let editingId = null;
@@ -72,7 +73,9 @@ async function load() {
     state.providers = cfg.providers || [];
     state.roles = cfg.roles || state.roles;
     state.types = cfg.types || [];
+    state.vendors = cfg.vendors || [];
     state.catalog = catalog || { chat: [], embedding: [] };
+    renderVendors();
     renderModels();
     renderProviders();
     renderRoles();
@@ -93,6 +96,126 @@ function renderModels() {
     option.value = item.model;
     option.label = `${item.label || item.model}（${item.provider}）`;
     datalist.appendChild(option);
+  }
+}
+
+function vendorOf(type) {
+  return state.vendors.find((vendor) => vendor.type === type) || null;
+}
+
+function renderVendors() {
+  const select = $("#p-type");
+  select.innerHTML = "";
+  for (const vendor of state.vendors) {
+    const option = document.createElement("option");
+    option.value = vendor.type;
+    option.textContent = vendor.label;
+    select.appendChild(option);
+  }
+}
+
+function modelsForVendor(vendor) {
+  const kind = $("#p-kind").value;
+  const models = (vendor && vendor.models) || [];
+  return models.filter((model) =>
+    kind === "embedding" ? model.kind === "embedding" : model.kind !== "embedding",
+  );
+}
+
+function populateModelOptions(models, current) {
+  const select = $("#p-model");
+  select.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "（选择模型，或点右侧「读取模型」）";
+  select.appendChild(placeholder);
+
+  const seen = new Set();
+  for (const model of models || []) {
+    const id = String(model.id || "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const option = document.createElement("option");
+    option.value = id;
+    option.textContent = model.label && model.label !== id ? `${model.label}（${id}）` : id;
+    select.appendChild(option);
+  }
+
+  const custom = document.createElement("option");
+  custom.value = "__custom__";
+  custom.textContent = "其它（手动输入）";
+  select.appendChild(custom);
+
+  if (current && !seen.has(current)) {
+    const option = document.createElement("option");
+    option.value = current;
+    option.textContent = current;
+    select.appendChild(option);
+  }
+  select.value = current || "";
+  toggleCustomModel();
+}
+
+function toggleCustomModel() {
+  const isCustom = $("#p-model").value === "__custom__";
+  $("#p-model-custom").hidden = !isCustom;
+  if (isCustom) $("#p-model-custom").focus();
+}
+
+function modelValue() {
+  if ($("#p-model").value === "__custom__") return $("#p-model-custom").value.trim();
+  return $("#p-model").value.trim();
+}
+
+function modelStatus(text, isError = false) {
+  const el = $("#p-model-status");
+  el.textContent = text || "";
+  el.classList.toggle("error", Boolean(isError));
+}
+
+function applyVendorDefaults() {
+  const vendor = vendorOf($("#p-type").value);
+  if (!vendor) return;
+  $("#p-base").value = vendor.base_url || "";
+  modelStatus(vendor.note || "");
+  populateModelOptions(modelsForVendor(vendor), "");
+}
+
+async function fetchModelsForForm() {
+  const button = $("#p-fetch-models");
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "读取中…";
+  modelStatus("正在向供应商读取模型列表…");
+  try {
+    const data = await api("/api/v1/settings/models/available", {
+      method: "POST",
+      body: JSON.stringify({
+        type: $("#p-type").value,
+        base_url: $("#p-base").value.trim(),
+        api_key: $("#p-key").value.trim() || null,
+        provider_id: editingId || null,
+      }),
+    });
+    if (data.error) {
+      modelStatus(`读取失败：${data.error}`, true);
+      return;
+    }
+    const kind = $("#p-kind").value;
+    const models = (data.models || []).filter((model) =>
+      kind === "embedding" ? model.kind === "embedding" : model.kind !== "embedding",
+    );
+    if (!models.length) {
+      modelStatus("这个账号下没读到可用的模型", true);
+      return;
+    }
+    populateModelOptions(models, modelValue());
+    modelStatus(`已读取 ${models.length} 个模型，选一个即可`);
+  } catch (err) {
+    modelStatus(`读取失败：${err.message}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
   }
 }
 
@@ -223,7 +346,10 @@ function openDialog(provider) {
   $("#p-type").value = provider ? provider.type : "deepseek";
   $("#p-kind").value = provider ? provider.kind : "chat";
   $("#p-base").value = provider ? provider.base_url : "";
-  $("#p-model").value = provider ? provider.model : "";
+  const vendor = vendorOf($("#p-type").value);
+  populateModelOptions(modelsForVendor(vendor), provider ? provider.model : "");
+  modelStatus(vendor ? vendor.note || "" : "");
+  if (!provider && vendor) $("#p-base").value = vendor.base_url || "";
   $("#p-key").value = "";
   const params = (provider && provider.params) || {};
   $("#p-temp").value = params.temperature ?? "";
@@ -242,17 +368,16 @@ function openDialog(provider) {
 function syncDialogFields() {
   const kind = $("#p-kind").value;
   $("#p-dim-field").hidden = kind !== "embedding";
-  const type = $("#p-type").value;
-  const placeholders = {
-    deepseek: "https://api.deepseek.com",
-    openai_compat: "https://your-gateway.example.com/v1",
-    ollama: "http://127.0.0.1:11434",
-    fake: "",
-  };
-  $("#p-base").placeholder = placeholders[type] || "";
-  if (!editingId && !$("#p-base").value && placeholders[type]) {
-    $("#p-base").value = placeholders[type];
-  }
+}
+
+function onKindChange() {
+  syncDialogFields();
+  const vendor = vendorOf($("#p-type").value);
+  populateModelOptions(modelsForVendor(vendor), modelValue());
+}
+
+function onTypeChange() {
+  applyVendorDefaults();
 }
 
 function slug(text) {
@@ -268,6 +393,7 @@ function slug(text) {
 async function saveProvider() {
   const kind = $("#p-kind").value;
   const type = $("#p-type").value;
+  const model = modelValue();
   let id = ($("#p-id").value || slug($("#p-name").value) || `provider-${Date.now() % 10000}`).trim();
   if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) {
     providerStatus("ID 只能用开头小写字母/数字，后面可含 - 和 _，最长 32", true);
@@ -279,7 +405,7 @@ async function saveProvider() {
     type,
     name: $("#p-name").value.trim(),
     base_url: $("#p-base").value.trim(),
-    model: $("#p-model").value.trim(),
+    model,
     enabled: $("#p-enabled").checked,
     note: $("#p-note").value.trim(),
     params: {},
@@ -306,7 +432,7 @@ async function saveProvider() {
   }
 
   if (type !== "fake" && !provider.model) {
-    providerStatus("请填写模型名称", true);
+    providerStatus("请先选择模型，或点「读取模型」后选一个", true);
     return;
   }
 
@@ -442,13 +568,15 @@ window.addEventListener("DOMContentLoaded", () => {
   $("#save").addEventListener("click", saveSettings);
   $("#test-chat").addEventListener("click", () => testPrimary("chat"));
   $("#test-embed").addEventListener("click", () => testPrimary("embedding"));
-  $("#p-kind").addEventListener("change", syncDialogFields);
-  $("#p-type").addEventListener("change", syncDialogFields);
+  $("#p-kind").addEventListener("change", onKindChange);
+  $("#p-type").addEventListener("change", onTypeChange);
   $("#p-model").addEventListener("change", () => {
+    toggleCustomModel();
     if ($("#p-kind").value !== "embedding") return;
-    const match = state.catalog.embedding.find((item) => item.model === $("#p-model").value);
+    const match = state.catalog.embedding.find((item) => item.model === modelValue());
     if (match && match.dim) $("#p-dim").value = match.dim;
   });
+  $("#p-fetch-models").addEventListener("click", fetchModelsForForm);
   $("#p-save").addEventListener("click", saveProvider);
   $("#p-cancel").addEventListener("click", () => $("#provider-dialog").close());
   $("#p-test").addEventListener("click", () => {
@@ -462,6 +590,7 @@ window.addEventListener("DOMContentLoaded", () => {
       kind: $("#p-kind").value,
       name: $("#p-name").value || id,
       type: $("#p-type").value,
+      model: modelValue(),
     };
     testProvider(provider, $("#p-test"));
   });

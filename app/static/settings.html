@@ -101,12 +101,7 @@
           <input id="p-id" type="text" placeholder="deepseek-main">
         </label>
         <label class="field">类型
-          <select id="p-type">
-            <option value="deepseek">DeepSeek</option>
-            <option value="openai_compat">OpenAI 兼容</option>
-            <option value="ollama">Ollama</option>
-            <option value="fake">假模型（开发）</option>
-          </select>
+          <select id="p-type"></select>
         </label>
         <label class="field">用途
           <select id="p-kind">
@@ -114,13 +109,18 @@
             <option value="embedding">嵌入</option>
           </select>
         </label>
-        <label class="field span-2">Base URL
+        <label class="field span-2">Base URL（切换类型会自动填默认地址，可改）
           <input id="p-base" type="text" placeholder="https://api.deepseek.com">
         </label>
-        <label class="field span-2">模型名称
-          <input id="p-model" type="text" list="model-options" placeholder="deepseek-chat">
+        <label class="field span-2">模型
+          <span class="model-row">
+            <select id="p-model"></select>
+            <input id="p-model-custom" type="text" placeholder="手动填写模型 ID" hidden>
+            <button id="p-fetch-models" type="button" class="small">读取模型</button>
+          </span>
+          <span id="p-model-status" class="hint"></span>
         </label>
-        <label class="field span-2">API Key（留空表示不修改；写入 .env，不入库）
+        <label class="field span-2">API Key（留空表示不修改；写入 .env，不入库；本机 Ollama / LM Studio 可留空）
           <input id="p-key" type="password" autocomplete="off" placeholder="sk-... / 留空">
         </label>
         <label class="field" id="p-dim-field" hidden>向量维度

@@ -356,6 +356,11 @@ body.chat-body {
 .form-grid .check-row { flex-direction: row; align-items: center; gap: 8px; color: var(--fg); }
 .form-grid .check-row input { width: auto; }
 #p-extra { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.model-row { display: flex; gap: 8px; align-items: center; }
+.model-row select { flex: 1; min-width: 0; }
+.model-row button { flex-shrink: 0; }
+#p-model-status { display: block; margin-top: 4px; min-height: 16px; }
+#p-model-status.error { color: var(--danger); }
 .editor.wide { max-width: 680px; width: calc(100% - 32px); }
 .small { font-size: 12px; color: var(--muted); }
 button.ghost { background: transparent; border-color: var(--line); color: var(--fg); }

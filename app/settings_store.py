@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from app.timeutil import now_iso
+from app.vendors import VENDORS
 
 if TYPE_CHECKING:
     from app.config import Settings
@@ -28,22 +29,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-PROVIDER_TYPES = {"fake", "deepseek", "ollama", "openai_compat"}
-TYPE_LABELS = {
-    "fake": "假模型（开发）",
-    "deepseek": "DeepSeek",
-    "ollama": "Ollama",
-    "openai_compat": "OpenAI 兼容",
-}
+PROVIDER_TYPES = set(VENDORS)
+TYPE_LABELS = {name: str(meta["label"]) for name, meta in VENDORS.items()}
+DEFAULT_BASE_URL = {name: str(meta["base_url"]) for name, meta in VENDORS.items()}
 KINDS = {"chat", "embedding"}
 TRIGGERS = {"on_open", "daily", "weekly", "off"}
-
-DEFAULT_BASE_URL = {
-    "deepseek": "https://api.deepseek.com",
-    "ollama": "http://127.0.0.1:11434",
-    "openai_compat": "",
-    "fake": "",
-}
 
 PARAM_KEYS = ("temperature", "max_tokens", "top_p", "timeout", "extra_body")
 ENV_KEY = "AI_API_KEY"

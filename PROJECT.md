@@ -590,6 +590,7 @@ topics  ──< topic_probes >── entries
 | GET | `/settings` | 读取用户设置（提供商列表、角色绑定、主动提问等） |
 | PATCH | `/settings` | 部分更新设置（提供商/角色/主动提问/回收站/界面） |
 | GET | `/settings/models` | 可选的模型目录（DeepSeek 内置 + 本机 Ollama 探测） |
+| POST | `/settings/models/available` | 传 `{type, base_url, api_key?}`，现场读取该账号可用的模型列表（供设置页下拉选择） |
 | POST | `/settings/test-chat` | 测试对话（可传 `provider_id` 只测某条提供商） |
 | POST | `/settings/test-embedding` | 测试嵌入（同上，返回维度） |
 | GET | `/settings/env-name` | 该提供商 Key 会写入的 `.env` 变量名 |
@@ -601,7 +602,7 @@ topics  ──< topic_probes >── entries
     {
       "id": "deepseek-main",
       "kind": "chat",                    // 'chat' | 'embedding'
-      "type": "deepseek",                // 'fake' | 'deepseek' | 'ollama' | 'openai_compat'
+      "type": "deepseek",                // 见下方供应商类型
       "name": "DeepSeek",
       "base_url": "https://api.deepseek.com",
       "model": "deepseek-chat",
@@ -618,6 +619,20 @@ topics  ──< topic_probes >── entries
 ```
 只有 `roles` 指向的提供商会进入调用链；每条提供商的 Key 单独写 `.env` 的
 `TREERING_KEY_<ID>`（接口只回显末四位），切换模型/地址即时生效，无需重启。
+
+**供应商类型（`app/vendors.py` 预设）**
+
+| 协议 | 类型 |
+|---|---|
+| OpenAI 兼容 | `deepseek` `openai` `moonshot` `qwen`（百炼兼容模式）`zhipu` `siliconflow` `openrouter` `groq` `xai` `mistral` `lmstudio` `openai_compat` |
+| Anthropic 原生 | `anthropic` |
+| Gemini 原生 | `gemini` |
+| Ollama 原生 | `ollama` |
+| 开发 | `fake` |
+
+设置页切换类型时会自动带出该供应商的默认 Base URL；填好 Key 后点「读取模型」，
+后端按协议调用 `GET /models`（OpenAI 兼容）、`/api/tags`（Ollama）、`/v1/models`
+（Anthropic）、`/v1beta/models`（Gemini）并返回下拉选项，不需要手写模型 ID。
 
 ---
 

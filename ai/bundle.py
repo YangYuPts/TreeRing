@@ -10,8 +10,11 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ai.anthropic import AnthropicProvider
+from ai.gemini import GeminiProvider
 from ai.ollama import OllamaChatProvider, OllamaEmbedProvider
 from ai.openai_compat import OpenAICompatProvider
+from app.vendors import protocol_of
 
 if TYPE_CHECKING:
     from app.config import Settings
@@ -93,11 +96,21 @@ def build_provider(spec: dict, api_key: str, settings: Settings) -> Any:
         from fakes.fake_provider import FakeProvider
 
         return FakeProvider(settings, dim=spec.get("dim") or None)
-    if provider_type == "ollama":
+
+    protocol = protocol_of(provider_type)
+    if protocol == "ollama":
         if kind == "embedding":
             return OllamaEmbedProvider(base_url=base_url, model=model, params=params)
         return OllamaChatProvider(base_url=base_url, model=model, params=params)
-    if provider_type in {"deepseek", "openai_compat"}:
+    if protocol == "anthropic":
+        if kind == "embedding":
+            raise ValueError("Anthropic 不提供 embedding 模型，请另选嵌入供应商")
+        return AnthropicProvider(
+            base_url=base_url, api_key=api_key, model=model, params=params
+        )
+    if protocol == "gemini":
+        return GeminiProvider(base_url=base_url, api_key=api_key, model=model, params=params)
+    if protocol == "openai":
         return OpenAICompatProvider(
             base_url=base_url,
             api_key=api_key,
