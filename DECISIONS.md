@@ -85,6 +85,7 @@
 | D056 | 2026-12-05 | `/chat/open` 增加**续问**：最后一条消息是助手且带未答问题（`_pending_question`）时，走 `compose_resume` 接着该问题问（响应 `resumed=true`），而不是重新开场；6 小时内仍不打扰；助手消息带问题即视为待答，用户答完（或收住）后自然消失 | 用户要求「离开切回来时，如果上次的话题还没问完，AI 可以接着问，而不是重新开场」；同一话题被打断后重开会让对话割裂，也会丢掉刚建立的情境 | 本次实现 |
 | D057 | 2026-12-05 | AstrBot 插件接入「我会永远陪着你」的 **external-memory-provider v1**：遍历 `get_all_stars()` 找 `astrbot_plugin_private_companion` → `star_cls.extension_api`，注册 `read/write` provider（前台回复、后台主动联系/日记共用），并开放 `treering_search_timeline` / `treering_remember` 两个 LLM 工具给其他插件；不改对方代码 | 用户要求直接接入陪伴插件实现主动提问，同时适配其他插件；这是对方公开的扩展契约，随其版本升级最稳；fork 或读对方数据库会耦合 | 本次实现 |
 | D058 | 2026-12-05 | 设置页 v2：模型服务改为「提供商列表」+「角色绑定」（参考 AstrBot）。每条提供商含 `id/kind/type/name/base_url/model/enabled/params/note`，可增删改；`roles.chat_primary` + `chat_fallbacks`（≤5）+ `embedding` 指向提供商；Key 按提供商写 `.env` 的 `TREERING_KEY_<ID>`（旧 `AI_API_KEY` 兜底，接口只回显末四位）；PATCH 即时重建调用链，维度变化自动重建向量表 | 用户要求「参考 AstrBot 结构，自定义范围更大」；单一「主/备/嵌入」三件套无法表达多级回退与多个嵌入模型；逐提供商 Key 避免换模型时互相覆盖 | 本次实现 |
+| D059 | 2026-12-06 | 启动兜底：`effective()` 迁移旧版 `primary/fallback/embedding` 时改用迁移出的角色，而不是环境默认角色；提供商/角色数据损坏或与默认值错配时记 warning 并回退（角色按提供商顺序重新推断），不让整个应用启动失败 | 旧库三件套 + `FAKE_AI=1` 混用会得到 `fake-chat` 角色配 `default-chat` 提供商，`normalize_roles` 抛错导致 uvicorn 启动失败；设置数据是可修复的配置，不应阻断服务 | 本次实现 |
 
 ---
 

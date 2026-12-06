@@ -221,6 +221,17 @@ def normalize_roles(providers: list[dict], roles: dict) -> dict:
     }
 
 
+def _roles_from_providers(providers: list[dict]) -> dict:
+    """角色绑定失效时的兜底：第一个对话 provider 当主模型，其余当备用。"""
+    chat_ids = [p["id"] for p in providers if p["kind"] == "chat"]
+    embed_ids = [p["id"] for p in providers if p["kind"] == "embedding"]
+    return {
+        "chat_primary": chat_ids[0] if chat_ids else None,
+        "chat_fallbacks": chat_ids[1:],
+        "embedding": embed_ids[0] if embed_ids else None,
+    }
+
+
 def _provider_view(provider: dict | None) -> dict | None:
     if not provider:
         return None
@@ -255,14 +266,25 @@ class ConfigStore:
         cfg = _defaults(self.settings)
         rows = self._rows()
 
-        if "providers" in rows:
-            providers = [normalize_provider(p) for p in rows["providers"]]
-        elif any(key in rows for key in ("primary", "fallback", "embedding")):
-            providers, legacy_roles = self._from_legacy(rows)
-        else:
+        saved_roles = rows.get("roles")
+        try:
+            if "providers" in rows:
+                providers = [normalize_provider(p) for p in rows["providers"]]
+            elif any(key in rows for key in ("primary", "fallback", "embedding")):
+                providers, saved_roles = self._from_legacy(rows)
+            else:
+                providers = cfg["providers"]
+        except ValueError as exc:
+            log.warning("设置里的提供商配置不可用（%s），回退到默认提供商", exc)
             providers = cfg["providers"]
-
-        roles = normalize_roles(providers, rows["roles"] if "roles" in rows else cfg["roles"])
+            saved_roles = None
+        if saved_roles is None:
+            saved_roles = cfg["roles"]
+        try:
+            roles = normalize_roles(providers, saved_roles)
+        except ValueError as exc:
+            log.warning("角色绑定与提供商不一致（%s），按提供商顺序重新推断", exc)
+            roles = _roles_from_providers(providers)
         cfg["providers"] = providers
         cfg["roles"] = roles
 

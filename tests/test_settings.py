@@ -9,6 +9,9 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.settings_store import ConfigStore
+from app.timeutil import now_iso
+from models.db import Database
 
 HEADERS = {"Authorization": "Bearer test-token"}
 
@@ -194,3 +197,93 @@ def test_provider_key_written_to_env_not_db(tmp_path, monkeypatch) -> None:
     db.close()
     assert all("sk-test" not in row[0] for row in rows)
     monkeypatch.delenv("TREERING_KEY_MY_DS", raising=False)
+
+
+def test_legacy_settings_migrate_even_when_defaults_are_fake(tmp_path) -> None:
+    """存了旧版 primary/embedding 行、环境又是 FAKE_AI 时，启动不应因角色错配崩溃。"""
+    settings = Settings(
+        _env_file=None,
+        auth_token="test-token",
+        db_path=tmp_path / "t.db",
+        embed_dim=8,
+        fake_ai=True,
+        log_level="WARNING",
+        env_file_path=tmp_path / ".env",
+    )
+    db = Database(settings.db_path, embed_dim=8)
+    db.migrate()
+    legacy = {
+        "primary": {
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "base_url": "https://api.deepseek.com",
+        },
+        "embedding": {
+            "provider": "ollama",
+            "model": "qwen3-embedding:0.6b",
+            "base_url": "http://127.0.0.1:11434",
+            "dim": 1024,
+        },
+    }
+    now = now_iso()
+    for key, value in legacy.items():
+        db.conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+            (key, json.dumps(value, ensure_ascii=False), now),
+        )
+    db.conn.commit()
+
+    cfg = ConfigStore(db, settings).effective()
+    assert cfg["roles"]["chat_primary"] == "default-chat"
+    assert {p["id"] for p in cfg["providers"]} == {"default-chat", "default-embedding"}
+    assert cfg["embedding"]["dim"] == 1024
+    db.close()
+
+
+def test_stale_roles_fall_back_to_first_providers(tmp_path) -> None:
+    settings = Settings(
+        _env_file=None,
+        auth_token="test-token",
+        db_path=tmp_path / "t.db",
+        embed_dim=8,
+        log_level="WARNING",
+        env_file_path=tmp_path / ".env",
+    )
+    db = Database(settings.db_path, embed_dim=8)
+    db.migrate()
+    providers = [
+        {"id": "first-chat", "kind": "chat", "type": "fake", "name": "A", "model": "fake"},
+        {"id": "second-chat", "kind": "chat", "type": "fake", "name": "B", "model": "fake"},
+        {
+            "id": "first-embed",
+            "kind": "embedding",
+            "type": "fake",
+            "name": "E",
+            "model": "fake",
+            "dim": 8,
+        },
+    ]
+    now = now_iso()
+    db.conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+        (
+            "providers",
+            json.dumps(providers, ensure_ascii=False),
+            now,
+        ),
+    )
+    db.conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+        (
+            "roles",
+            json.dumps({"chat_primary": "gone", "chat_fallbacks": [], "embedding": None}),
+            now,
+        ),
+    )
+    db.conn.commit()
+
+    cfg = ConfigStore(db, settings).effective()
+    assert cfg["roles"]["chat_primary"] == "first-chat"
+    assert cfg["roles"]["chat_fallbacks"] == ["second-chat"]
+    assert cfg["roles"]["embedding"] == "first-embed"
+    db.close()
