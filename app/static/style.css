@@ -654,3 +654,94 @@ button.chip.entity-chip:hover {
   background: var(--ink);
   color: var(--paper);
 }
+
+/* ---------- 关联提示 ---------- */
+.link-prompts {
+  margin: 0 auto 28px;
+  max-width: var(--measure, 720px);
+  border-left: 3px solid var(--accent, #b4552d);
+  padding-left: 16px;
+}
+.link-head {
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+.link-card {
+  padding: 10px 0 12px;
+  border-bottom: 1px dashed var(--line);
+}
+.link-card:last-child {
+  border-bottom: none;
+}
+.link-pair {
+  margin: 0 0 4px;
+  font-size: 15.5px;
+}
+.link-arrow {
+  color: var(--muted);
+  margin: 0 4px;
+}
+.link-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.link-actions button {
+  font-size: 12.5px;
+  padding: 4px 12px;
+}
+
+/* ---------- 话题页 ---------- */
+.topics-main {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 28px 20px 80px;
+}
+.topics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.topic-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  background: var(--paper);
+}
+.topic-card:hover {
+  border-color: var(--ink);
+}
+.topic-card h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.topic-card .count {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.topic-events {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.topic-events li {
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 14.5px;
+}
+.suggestion-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.suggestion-row .meta {
+  font-size: 12.5px;
+  color: var(--muted);
+}

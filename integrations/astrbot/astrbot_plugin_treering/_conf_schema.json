@@ -26,7 +26,11 @@
     "type": "int",
     "description": "语义查询返回条数",
     "default": 5,
-    "slider": { "min": 1, "max": 20, "step": 1 }
+    "slider": {
+      "min": 1,
+      "max": 20,
+      "step": 1
+    }
   },
   "timeout": {
     "type": "float",
@@ -54,5 +58,57 @@
     "type": "float",
     "description": "陪伴插件调用记忆 provider 的超时（秒）",
     "default": 5
+  },
+  "proactive_enabled": {
+    "type": "bool",
+    "description": "启用主动提问",
+    "hint": "只在下面配置的授权会话里、免打扰时段之外、限频与退避都允许时才会开口",
+    "default": false
+  },
+  "proactive_session": {
+    "type": "string",
+    "description": "授权会话（unified_msg_origin）",
+    "hint": "只对这个会话主动提问，例如 aiocqhttp:FriendMessage:123456789；留空则永不主动提问",
+    "default": ""
+  },
+  "proactive_min_gap_hours": {
+    "type": "float",
+    "description": "两次主动提问的最小间隔（小时）",
+    "default": 6
+  },
+  "proactive_max_per_day": {
+    "type": "int",
+    "description": "每天最多主动问几次",
+    "default": 2,
+    "slider": {
+      "min": 1,
+      "max": 5,
+      "step": 1
+    }
+  },
+  "proactive_quiet_start": {
+    "type": "int",
+    "description": "免打扰开始时间（小时，0-23）",
+    "default": 22,
+    "slider": {
+      "min": 0,
+      "max": 23,
+      "step": 1
+    }
+  },
+  "proactive_quiet_end": {
+    "type": "int",
+    "description": "免打扰结束时间（小时，0-23）",
+    "default": 8,
+    "slider": {
+      "min": 0,
+      "max": 23,
+      "step": 1
+    }
+  },
+  "proactive_backoff_hours": {
+    "type": "float",
+    "description": "用户说「不想聊」后的退避时长（小时）",
+    "default": 48
   }
 }

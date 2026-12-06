@@ -272,12 +272,13 @@ class PipelineWorker:
             await self._embed_event(event["id"], event["text"])
         remaining = [event for event in events if event["id"] not in merged_ids]
         await self._propose_links(remaining, {event["id"] for event in remaining})
-        followup_id = await self._start_followup(entry, [e["id"] for e in remaining])
+        # 追问统一由 /chat/start 触发（D072）：管道不再自动建会话，
+        # 否则「写一件新事」弹窗与 Worker 会各建一个，重复调用模型。
         return {
             "events_created": created,
             "entities_created": entities_created,
             "merged": len(merged),
-            "followup_id": followup_id,
+            "followup_id": None,
         }
 
     def _load_entry(self, entry_id: str):
@@ -557,43 +558,3 @@ class PipelineWorker:
                 )
             chapters.recompute(conn, target, self.tz_name)
         return set(drops), applied
-
-    async def _start_followup(self, entry, event_ids: list[str]) -> str | None:
-        """抽取完成后由 AI 决定是否追问；追问回答本身（有 session_id）不再套娃。"""
-        if not event_ids or entry["session_id"]:
-            return None
-        with self.db.read() as conn:
-            existing = conn.execute(
-                "SELECT id FROM followup_sessions WHERE entry_id = ? LIMIT 1",
-                (entry["id"],),
-            ).fetchone()
-            if existing is not None:
-                return existing["id"]
-            events = followup.load_events(conn, entry["id"])
-            recent = followup.recent_events(conn, set(event_ids))
-        decision = await followup.assess(
-            self.provider, entry["content"], events, recent
-        )
-        if not decision.get("continue") or not decision.get("questions"):
-            return None
-        session_id = uuid7()
-        now = now_iso()
-        with self.db.write(immediate=True) as conn:
-            conn.execute(
-                "INSERT INTO followup_sessions (id, entry_id, event_ids, questions,"
-                " asked_count, short_answers, status, stop_reason, created_at,"
-                " updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (
-                    session_id,
-                    entry["id"],
-                    json.dumps(event_ids),
-                    json.dumps(decision["questions"], ensure_ascii=False),
-                    0,
-                    0,
-                    "open",
-                    None,
-                    now,
-                    now,
-                ),
-            )
-        return session_id

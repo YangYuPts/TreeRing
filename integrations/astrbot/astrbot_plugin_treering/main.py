@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import aiohttp
@@ -30,6 +32,9 @@ PROVIDER_ID = "treering.memory"
 BRIDGE_RETRY_SECONDS = 30.0
 MAX_SEEN = 500
 COARSE_PRECISIONS = ("unknown", "year", "month")
+PROACTIVE_CHECK_SECONDS = 600.0
+PROACTIVE_STATE_FILE = Path(__file__).resolve().parent / "proactive_state.json"
+DECLINE_WORDS = ("不想聊", "不想说", "算了", "别问了", "以后再说", "不说了", "没意思")
 
 
 def _fmt_time(value: str | None, precision: str | None) -> str:
@@ -58,6 +63,7 @@ class TreeRingPlugin(Star):
         self._companion_api: Any = None
         self._registration: Any = None
         self._bridge_task: asyncio.Task | None = None
+        self._proactive_task: asyncio.Task | None = None
         self._seen_memory: set[str] = set()
 
     # ---- 每次现读配置，面板改完 reload 即可生效 ----
@@ -85,6 +91,14 @@ class TreeRingPlugin(Star):
     @property
     def tools_enabled(self) -> bool:
         return bool(self.config.get("enable_tools", True))
+
+    @property
+    def proactive_enabled(self) -> bool:
+        return bool(self.config.get("proactive_enabled", False))
+
+    @property
+    def proactive_session(self) -> str:
+        return str(self.config.get("proactive_session") or "").strip()
 
     def _headers(self) -> dict:
         return {
@@ -120,6 +134,7 @@ class TreeRingPlugin(Star):
 
     async def initialize(self) -> None:
         self._start_bridge_loop()
+        self._start_proactive_loop()
 
     def _start_bridge_loop(self) -> None:
         """有 context 才启动后台重连循环；测试里直接构造插件时跳过。"""
@@ -208,9 +223,11 @@ class TreeRingPlugin(Star):
         self._registration = None
 
     async def terminate(self) -> None:
-        if self._bridge_task is not None:
-            self._bridge_task.cancel()
-            self._bridge_task = None
+        for task in (self._bridge_task, self._proactive_task):
+            if task is not None:
+                task.cancel()
+        self._bridge_task = None
+        self._proactive_task = None
         await self._unregister_bridge()
 
     # ---- 外部记忆回调 ----
@@ -366,6 +383,147 @@ class TreeRingPlugin(Star):
                 self._seen_memory = set(list(self._seen_memory)[-MAX_SEEN:])
         return memory_id or content[:32]
 
+
+    # ---- 主动提问：限频、免打扰、拒绝退避、只对授权会话 ----
+
+    def _start_proactive_loop(self) -> None:
+        if not self.proactive_enabled or not self.proactive_session or not self.token:
+            return
+        if self._proactive_task is not None and not self._proactive_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._proactive_task = loop.create_task(self._proactive_forever())
+
+    async def _proactive_forever(self) -> None:
+        while True:
+            try:
+                await self._maybe_proactive()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("TreeRing 主动提问失败：%s", exc)
+            await asyncio.sleep(PROACTIVE_CHECK_SECONDS)
+
+    def _load_state(self) -> dict:
+        try:
+            return json.loads(PROACTIVE_STATE_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _save_state(self, state: dict) -> None:
+        try:
+            PROACTIVE_STATE_FILE.write_text(
+                json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except OSError as exc:  # noqa: BLE001
+            logger.warning("TreeRing 主动提问状态保存失败：%s", exc)
+
+    def proactive_gate(self, now: datetime, state: dict) -> tuple[bool, str]:
+        """判断此刻能不能主动开口；返回 (是否发送, 原因)。"""
+        if not self.proactive_enabled:
+            return False, "disabled"
+        if not self.proactive_session:
+            return False, "no_session"
+        if not self.token:
+            return False, "no_token"
+        start = int(self.config.get("proactive_quiet_start", 22) or 0)
+        end = int(self.config.get("proactive_quiet_end", 8) or 0)
+        hour = now.hour
+        quiet = hour >= start or hour < end if start > end else start <= hour < end
+        if quiet:
+            return False, "quiet_hours"
+
+        today = now.date().isoformat()
+        if state.get("day") != today:
+            state["day"] = today
+            state["count"] = 0
+        max_per_day = max(1, int(self.config.get("proactive_max_per_day", 2) or 2))
+        if int(state.get("count") or 0) >= max_per_day:
+            return False, "daily_limit"
+
+        try:
+            backoff = datetime.fromisoformat(str(state.get("backoff_until") or ""))
+        except ValueError:
+            backoff = None
+        if backoff is not None and now < backoff:
+            return False, "backoff"
+
+        try:
+            last = datetime.fromisoformat(str(state.get("last_sent") or ""))
+        except ValueError:
+            last = None
+        min_gap = float(self.config.get("proactive_min_gap_hours", 6) or 0)
+        if last is not None and now - last < timedelta(hours=min_gap):
+            return False, "min_gap"
+        return True, "ok"
+
+    async def _maybe_proactive(self) -> None:
+        state = self._load_state()
+        now = datetime.now()
+        allowed, reason = self.proactive_gate(now, state)
+        if not allowed:
+            self._save_state(state)
+            return
+        question = await self._pick_proactive_question()
+        await self._send_proactive(question)
+        state["last_sent"] = now.isoformat(timespec="seconds")
+        state["day"] = now.date().isoformat()
+        state["count"] = int(state.get("count") or 0) + 1
+        self._save_state(state)
+        await self._record_proactive(question, state["count"])
+
+    async def _pick_proactive_question(self) -> str:
+        try:
+            data = await self._request("GET", "/api/v1/timeline?limit=10", timeout=5)
+        except Exception:  # noqa: BLE001
+            data = {}
+        return self.proactive_question(data.get("items") or [])
+
+    @staticmethod
+    def proactive_question(items: list[dict]) -> str:
+        """挑一件近期、时间只记到大概的事来问；没有就问最近过得怎么样。"""
+        for item in items:
+            title = str(item.get("title") or "").strip()
+            if not title:
+                continue
+            precision = item.get("time_precision") or "unknown"
+            if not item.get("start_time"):
+                return f"想起你提过「{title}」，这件事大概发生在什么时候？"
+            if precision in COARSE_PRECISIONS:
+                return f"想起你提过「{title}」，后来还记得是哪个月吗？"
+        return "好像有一阵子没记下什么了，最近过得怎么样？"
+
+    async def _send_proactive(self, text: str) -> None:
+        umo = self.proactive_session
+        chain: Any = text
+        try:
+            from astrbot.api.message_components import MessageChain  # noqa: PLC0415
+
+            with contextlib.suppress(Exception):
+                chain = MessageChain().message(text)
+        except ImportError:
+            pass
+        await self.context.send_message(umo, chain)
+
+    async def _record_proactive(self, text: str, slot: int) -> None:
+        """把主动问题记进时间线，幂等 key 防止重试时重复记录。"""
+        if not self.token:
+            return
+        key = f"proactive:{self.proactive_session}:{datetime.now().date().isoformat()}:{slot}"
+        payload = {
+            "content": text,
+            "source_channel": "astrbot",
+            "idempotency_key": key,
+            "metadata": {"kind": "proactive_message", "session": self.proactive_session},
+        }
+        with contextlib.suppress(Exception):
+            await self._request("POST", "/api/v1/entries", payload, timeout=6)
+
+    @staticmethod
+    def is_decline(text: str) -> bool:
+        return any(word in text for word in DECLINE_WORDS)
+
     # ---- 指令 ----
 
     async def _record(self, content: str) -> str:
@@ -430,6 +588,7 @@ class TreeRingPlugin(Star):
         if not text:
             return
         try:
+            self._note_decline(text)
             if text.startswith(COMMAND_PREFIXES):
                 event.stop_event()
                 content = text[2:].strip()
@@ -467,6 +626,24 @@ class TreeRingPlugin(Star):
         if self._registration is None:
             return "还没有连上「我会永远陪着你」：确认它已安装并启用，然后稍等 30 秒再试。"
         return "已连上「我会永远陪你」，回复和主动联系会带上你的时间线。"
+
+
+    def _note_decline(self, text: str) -> None:
+        """用户刚被主动问过就不想聊：进入退避，过一阵再试。"""
+        if not self.is_decline(text):
+            return
+        state = self._load_state()
+        try:
+            last = datetime.fromisoformat(str(state.get("last_sent") or ""))
+        except ValueError:
+            return
+        if datetime.now() - last > timedelta(hours=6):
+            return
+        hours = float(self.config.get("proactive_backoff_hours", 48) or 0)
+        state["backoff_until"] = (datetime.now() + timedelta(hours=hours)).isoformat(
+            timespec="seconds"
+        )
+        self._save_state(state)
 
     # ---- LLM 工具：让其他会用工具的插件也能检索/记录 ----
 

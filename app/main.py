@@ -26,10 +26,12 @@ from .routers import (
     entries,
     events,
     health,
+    links,
     meta,
     search,
     tasks,
     timeline,
+    topics,
 )
 from .routers import settings as settings_api
 from .routers import trash as trash_api
@@ -111,6 +113,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         search.router,
         trash_api.router,
         tasks.router,
+        links.router,
+        topics.router,
     ):
         app.include_router(router)
 
@@ -135,6 +139,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/chapter", include_in_schema=False)
     def chapter_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "chapter.html")
+
+    @app.get("/topics", include_in_schema=False)
+    def topics_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "topics.html")
 
     return app
 

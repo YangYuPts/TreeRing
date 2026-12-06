@@ -812,11 +812,73 @@ function saveToken() {
   refreshAll();
 }
 
+/* ---------- 关联确认 ---------- */
+
+async function loadLinkPrompts() {
+  const box = $("link-prompts");
+  if (!token()) {
+    box.hidden = true;
+    return;
+  }
+  try {
+    const data = await api("/api/v1/links?status=proposed&limit=3");
+    renderLinkPrompts(data.items || []);
+  } catch {
+    box.hidden = true;
+  }
+}
+
+function renderLinkPrompts(items) {
+  const box = $("link-prompts");
+  box.textContent = "";
+  if (!items.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const head = document.createElement("p");
+  head.className = "link-head";
+  head.textContent = "这两件事可能相关";
+  box.appendChild(head);
+  for (const link of items) {
+    const card = document.createElement("article");
+    card.className = "link-card";
+    const confidence =
+      link.confidence == null ? "" : ` · 置信度 ${Math.round(link.confidence * 100)}%`;
+    const evidence = link.evidence ? ` · ${link.evidence}` : "";
+    card.innerHTML =
+      `<p class="link-pair">${escapeHtml(link.from.title)}` +
+      ` <span class="link-arrow">↔</span> ${escapeHtml(link.to.title)}</p>` +
+      `<p class="hint">${escapeHtml(link.relation_type)}${confidence}${escapeHtml(evidence)}</p>` +
+      `<div class="link-actions">` +
+      `<button type="button" class="primary" data-link="${link.id}" data-action="accept">关联</button>` +
+      `<button type="button" class="ghost" data-link="${link.id}" data-action="reject">忽略</button>` +
+      `</div>`;
+    box.appendChild(card);
+  }
+  for (const button of box.querySelectorAll("button[data-link]")) {
+    button.addEventListener("click", () =>
+      decideLink(button.dataset.link, button.dataset.action)
+    );
+  }
+}
+
+async function decideLink(linkId, action) {
+  try {
+    await api(`/api/v1/links/${linkId}/${action}`, { method: "POST" });
+  } catch (err) {
+    setStatus(`操作失败：${err.message}`);
+    return;
+  }
+  await loadLinkPrompts();
+}
+
 /* ---------- 启动 ---------- */
 
 async function refreshAll() {
   await loadTimeline(true);
   await loadChapters();
+  await loadLinkPrompts();
 }
 
 function escapeHtml(text) {

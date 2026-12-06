@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TreeRing · 话题</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="book-body">
+  <header class="topbar">
+    <div class="brand">
+      <span class="ring" aria-hidden="true"></span>
+      <h1>TreeRing</h1>
+      <span class="tagline">话题 · 聚合浏览</span>
+    </div>
+    <nav class="nav">
+      <a href="/">💬 聊天</a>
+      <a href="/timeline">📖 时间线</a>
+      <a href="/settings">⚙ 设置</a>
+    </nav>
+  </header>
+
+  <main class="topics-main">
+    <section>
+      <h2>话题</h2>
+      <p class="hint">话题只把相关的事件聚在一起看，不会改写事件。</p>
+      <div id="topic-list" class="topics-grid"></div>
+      <p id="topics-empty" class="hint" hidden>还没有话题。从下面的建议里挑一个加入吧。</p>
+    </section>
+
+    <section id="topic-detail" hidden>
+      <h2 id="topic-title"></h2>
+      <p id="topic-meta" class="hint"></p>
+      <ul id="topic-events" class="topic-events"></ul>
+    </section>
+
+    <section>
+      <h2>建议</h2>
+      <p class="hint">来自实体、章节主题和常见人生关键词，点「加入」即可建为话题。</p>
+      <div id="suggestions"></div>
+    </section>
+
+    <p id="state" class="hint" role="status"></p>
+  </main>
+
+  <script src="/static/topics.js"></script>
+</body>
+</html>

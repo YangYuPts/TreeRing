@@ -49,3 +49,14 @@
 - 自动记录不会调用 `stop_event()`，所以 AstrBot 仍会照常回复；`/记`、`/查`、`/最近`、`/桥接` 不会。
 - 「我会永远陪着你」自己的长期记忆（它自己的数据库）仍然存在；TreeRing 提供的是
   可追溯、可追问的人生时间线，两者不冲突。
+
+## 主动提问（0.3.0）
+
+默认关闭。打开 `proactive_enabled`，并把 `proactive_session` 填成要提问的会话 `unified_msg_origin`（例如 `aiocqhttp:FriendMessage:123456789`），插件才会在满足条件时开口：
+
+- 距上次提问 ≥ `proactive_min_gap_hours`（默认 6 小时）；
+- 当天不超过 `proactive_max_per_day` 次（默认 2）；
+- 不在 `proactive_quiet_start`–`proactive_quiet_end` 免打扰时段（默认 22:00–08:00）；
+- 不在拒绝退避期（`proactive_backoff_hours`，默认 48 小时）。
+
+问题来自最近一条时间只记到年/月（或没有时间）的经历，例如「想起你提过『我妈住院』，后来还记得是哪个月吗？」；没有可问的就问「最近过得怎么样」。问题会带幂等 key 写回 TreeRing，不会重复记录。

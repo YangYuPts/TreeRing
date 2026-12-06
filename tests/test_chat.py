@@ -186,3 +186,35 @@ def test_answer_without_details_leaves_original_untouched(client):
     detail = client.get(f"/api/v1/events/{event_id}", headers=HEADERS).json()
     assert detail["revision"] == 1
     assert detail["start_time"] is not None
+
+
+def test_entry_no_longer_creates_followup_session_automatically(client):
+    created = _post_entry(client)
+    db = client.app.state.db
+    rows = db.conn.execute(
+        "SELECT COUNT(*) AS n FROM followup_sessions WHERE entry_id = ?",
+        (created["entry_id"],),
+    ).fetchone()
+    assert rows["n"] == 0
+
+    body = _start(client, created["entry_id"])
+    assert body["status"] == "open"
+    again = client.app.state.db.conn.execute(
+        "SELECT COUNT(*) AS n FROM followup_sessions WHERE entry_id = ? AND status = 'open'",
+        (created["entry_id"],),
+    ).fetchone()
+    assert again["n"] == 1
+
+
+def test_next_question_is_never_empty_after_answering(client):
+    created = _post_entry(client)
+    session_id = _start(client, created["entry_id"])["session_id"]
+
+    body = client.post(
+        "/api/v1/chat/message",
+        json={"session_id": session_id, "content": "在市中心医院"},
+        headers=HEADERS,
+    ).json()
+    assert body["status"] in {"open", "closed"}
+    if body["status"] == "open":
+        assert body["question"], "答完第一问后应给出下一问，而不是空问题"

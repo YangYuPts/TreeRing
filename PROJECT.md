@@ -544,24 +544,31 @@ topics  ──< topic_probes >── entries
 }
 ```
 
-#### 主动提问建议（topics）
+#### 关联确认（links）
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/topics/suggestions` | 获取当前推荐话题（`?limit=3`） |
-| GET | `/topics` | 话题图谱列表及覆盖状态 |
-| POST | `/topics/{id}/pause` | 暂停某话题 |
-| POST | `/topics/{id}/resume` | 恢复 |
+| GET | `/links?status=proposed` | 列出关联（可按 `proposed/confirmed/rejected` 过滤，`?limit=`） |
+| POST | `/links/{id}/accept` | 确认关联（`proposed → confirmed`） |
+| POST | `/links/{id}/reject` | 忽略关联（`proposed → rejected`），同一 from/to/relation 不再提议 |
+
+#### 话题（topics）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/topics` | 话题列表（含 `event_count`、来源） |
+| GET | `/topics/{id}` | 话题详情与该话题下的事件 |
+| GET | `/topics/suggestions` | 候选话题建议（实体 / 章节主题 / 人生关键词，`?limit=`） |
+| POST | `/topics` | 创建话题（`{name, source?, event_ids?}`），同名 409 |
+| POST | `/topics/{id}/attach` | 把一个事件挂到话题（`{event_id}`） |
 
 **GET /topics/suggestions 响应**
 ```json
 {
-  "suggestions": [
+  "items": [
     {
-      "topic_id": "topic_xxx",
-      "topic_name": "职业转折",
-      "question": "你上次说 2023 年换工作前犹豫了很久，当时最放不下的是什么？",
-      "reason": "该话题有记录但近期中断",
-      "context_event_ids": ["evt_c"]
+      "name": "医院",
+      "source": "entity",
+      "reason": "人物或地点出现过",
+      "event_count": 3
     }
   ]
 }
@@ -777,7 +784,7 @@ def get_provider(config) -> AIProvider:
 
 用户重新打开应用时，`POST /chat/open` 会基于最近事件的缺口、「后来呢」或还没聊过的人生阶段主动开场；如果上次的问题还没回答，则先接着那个问题问（响应 `resumed=true`），而不是重新打招呼；6 小时内聊过则不打扰。
 
-除聊天入口外，抽取完成的记录仍会走 §7.3 的缺口判定生成 followup 会话（`/chat/start`），旧版时间线页会把它渲染成追问弹窗。
+追问只在需要时按需创建：时间线页的「写一件新事」或直接调 `/chat/start` 才会开 followup 会话；worker 抽取完成后**不再**自动建会话，避免首页聊天与时间线两套追问同时调用模型。同一 `entry_id` 同时只保留一个 `status='open'` 的会话（部分唯一索引保证），答完、拒绝或连续短答后关闭，之后才能再开。
 
 不设「每天几点问你」的定时打扰；`/settings.proactive_trigger` 仅控制「打开软件时是否有待追问提醒」，默认 `on_open`。
 
@@ -832,6 +839,7 @@ def get_provider(config) -> AIProvider:
   - `caused`（因果）、`precedes`（先后）、`part_of`（从属）、`contrast`（对照）、`related`（主题相关）；
   - 每条带 `evidence`（引用原话）与 `confidence`，状态为 `proposed`。
 - 用户在前端确认后才变 `confirmed`；`rejected` 的提议保留，避免重复提议。
+- 确认与忽略走 `POST /links/{id}/accept|reject`；时间线页只在有 `proposed` 时显示一行「这两件事可能相关」，不做图谱。
 
 ### 7.7 话题库（后置）
 - 30–50 条话题模板（`pipeline/templates/`）保留为「主动开场」能力，用于阶段二的 `/topics/suggestions`，与记录后追问并存，不混用。
@@ -889,6 +897,13 @@ def get_provider(config) -> AIProvider:
 - 支持查询指令（如“我上次提到 X 是什么时候”）→ 调 `/search/semantic`。
 - 支持触发 AI 提问 → 调 `/chat/start`，把问题发到聊天平台。
 - 支持开启会话 → 调 `POST /chat/start`，后续消息走 `/chat/message`。
+
+**主动提问（最小闭环）**
+- 每 10 分钟检查一次：距上次提问超过 `proactive_min_gap_hours`、当天未超过 `proactive_max_per_day`、不在 `proactive_quiet_start`–`proactive_quiet_end` 免打扰时段、且不在拒绝退避期（`proactive_backoff_hours`）才开口。
+- 只对 `proactive_session`（一个 `unified_msg_origin`）生效，不向任意会话推送；未配置则永不主动提问。
+- 问题来源：`GET /timeline` 里时间只到年/月或没有时间的近期事件（「想起你提过『X』，后来还记得是哪个月吗？」），没有则问「最近过得怎么样」。
+- 写回时间线时带 `idempotency_key=proactive:<umo>:<日期>:<序号>`，重试不会重复记录。
+- 用户回复「算了 / 不想聊」等拒绝词后进入退避期，不追问。
 
 **实现要点**
 - Python 插件（Star），使用 AstrBot 的 `HTTPClient` 调用后端。
@@ -1016,14 +1031,14 @@ services:
 - [x] 打开应用时的主动开场（`/chat/open`，6 小时内不重复打扰）
 - [x] 章节（时期 / 主题）+ 事件归属
 - [x] 叙事打磨（`story_views`）：章节故事生成、指纹缓存、网页章节页
-- [ ] 跨故事关联的确认 / 拒绝 UI
+- [x] 跨故事关联的确认 / 拒绝（时间线轻提示 + `/links` 接口）
 
 - [ ] 管道步骤 4、6（关系建立、话题状态更新）
-- [ ] 话题图谱初始化（参考 memoir 分类）
+- [x] 话题 MVP（实体 / 章节主题 / 关键词候选 + 聚合页，无无限层级）
 - [ ] 问题模板库（30–50 条）+ 话题选择算法
-- [x] `/chat/start` + `/chat/message`（记录后追问，见 §7）；`/topics/suggestions` 待做
+- [x] `/chat/start` + `/chat/message`（记录后追问，见 §7）+ `/topics/suggestions`
 - [x] `/chat/say` + `/chat/messages` + `/chat/open`（聊天式记录与主动开场）
-- [ ] AstrBot 插件：主动提问推送（记忆桥已把追问线索接给「我会永远陪着你」，待后端上线后端到端验证）
+- [x] AstrBot 插件：主动提问最小闭环（限频、免打扰、拒绝退避、幂等 key）
 - [x] 网页版：对话页 + 时间线页 + 检索 + 设置页
 - [x] `/settings` 端点与主动提问触发策略
 

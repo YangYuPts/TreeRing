@@ -291,3 +291,124 @@ def test_memory_write_writes_entry_and_dedupes():
     assert posts[0][0] == "/api/v1/entries"
     assert posts[0][1]["source_channel"] == "astrbot"
     assert posts[0][1]["metadata"]["kind"] == "persona_life"
+
+
+# ---- 主动提问：限频、免打扰、退避、幂等 ----
+
+from datetime import datetime, timedelta  # noqa: E402
+
+
+def test_proactive_gate_respects_quiet_hours_and_session(monkeypatch, tmp_path):
+    module = _load_plugin()
+    monkeypatch.setattr(module, "PROACTIVE_STATE_FILE", tmp_path / "state.json")
+    config = {
+        "token": "t",
+        "proactive_enabled": True,
+        "proactive_session": "umo",
+        "proactive_quiet_start": 22,
+        "proactive_quiet_end": 8,
+    }
+    plugin = module.TreeRingPlugin(None, config)
+    night = datetime(2026, 1, 1, 23, 0)
+    assert plugin.proactive_gate(night, {})[1] == "quiet_hours"
+    noon = datetime(2026, 1, 1, 12, 0)
+    assert plugin.proactive_gate(noon, {}) == (True, "ok")
+
+    plugin = module.TreeRingPlugin(None, {**config, "proactive_session": ""})
+    assert plugin.proactive_gate(noon, {})[1] == "no_session"
+
+
+def test_proactive_gate_daily_limit_and_backoff(monkeypatch, tmp_path):
+    module = _load_plugin()
+    monkeypatch.setattr(module, "PROACTIVE_STATE_FILE", tmp_path / "state.json")
+    plugin = module.TreeRingPlugin(
+        None,
+        {
+            "token": "t",
+            "proactive_enabled": True,
+            "proactive_session": "umo",
+            "proactive_quiet_start": 0,
+            "proactive_quiet_end": 0,
+            "proactive_max_per_day": 2,
+        },
+    )
+    now = datetime(2026, 1, 1, 12, 0)
+    state = {"day": now.date().isoformat(), "count": 2}
+    assert plugin.proactive_gate(now, state)[1] == "daily_limit"
+
+    backoff = (now + timedelta(hours=2)).isoformat(timespec="seconds")
+    state = {"backoff_until": backoff}
+    assert plugin.proactive_gate(now, state)[1] == "backoff"
+
+
+def test_proactive_question_picks_coarse_event():
+    module = _load_plugin()
+    items = [
+        {"title": "我妈住院", "start_time": "2024-12-31T16:00:00+00:00", "time_precision": "year"},
+        {"title": "换工作", "start_time": "2023-06-01T00:00:00+00:00", "time_precision": "day"},
+    ]
+    question = module.TreeRingPlugin.proactive_question(items)
+    assert "我妈住院" in question and "哪个月" in question
+    assert "最近过得怎么样" in module.TreeRingPlugin.proactive_question([])
+
+
+def test_proactive_send_records_entry_with_idempotency_key(monkeypatch, tmp_path):
+    module = _load_plugin()
+    monkeypatch.setattr(module, "PROACTIVE_STATE_FILE", tmp_path / "state.json")
+
+    class Sender:
+        def __init__(self):
+            self.sent = []
+
+        async def send_message(self, umo, chain):
+            self.sent.append((umo, chain))
+
+    sender = Sender()
+    plugin = module.TreeRingPlugin(
+        sender,
+        {
+            "token": "t",
+            "proactive_enabled": True,
+            "proactive_session": "umo",
+            "proactive_quiet_start": 0,
+            "proactive_quiet_end": 0,
+            "proactive_min_gap_hours": 0,
+            "proactive_max_per_day": 3,
+        },
+    )
+    recorded = []
+
+    async def fake_request(method, path, payload=None, **kwargs):
+        if method == "GET" and path.startswith("/api/v1/timeline"):
+            items = [{"title": "我妈住院", "start_time": None, "time_precision": "unknown"}]
+            return {"items": items}
+        if method == "POST" and path == "/api/v1/entries":
+            recorded.append(payload)
+            return {"entry_id": "e1", "task_id": "t1", "status": "accepted"}
+        return {}
+
+    plugin._request = fake_request
+    asyncio.run(plugin._maybe_proactive())
+
+    assert sender.sent and sender.sent[0][0] == "umo"
+    assert recorded, "主动提问应写入时间线"
+    payload = recorded[0]
+    assert payload["idempotency_key"].startswith("proactive:umo:")
+    assert payload["metadata"]["kind"] == "proactive_message"
+    assert "什么时候" in payload["content"]
+
+
+def test_decline_word_triggers_backoff(monkeypatch, tmp_path):
+    module = _load_plugin()
+    state_file = tmp_path / "state.json"
+    monkeypatch.setattr(module, "PROACTIVE_STATE_FILE", state_file)
+    plugin = module.TreeRingPlugin(None, {"token": "t", "proactive_backoff_hours": 12})
+    state_file.write_text(
+        module.json.dumps(
+            {"last_sent": datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False
+        ),
+        encoding="utf-8",
+    )
+    plugin._note_decline("算了，不想聊了")
+    saved = module.json.loads(state_file.read_text(encoding="utf-8"))
+    assert "backoff_until" in saved

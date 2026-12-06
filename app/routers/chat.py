@@ -6,6 +6,7 @@ P0：所有读走独立只读连接，所有写走单写者事务（db.write）�
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -26,13 +27,33 @@ MAX_QUESTIONS = 3  # 单次会话最多追问 3 轮，避免打扰
 SHORT_ANSWER = 6
 
 
+def _clean_questions(raw) -> list[dict]:
+    """只保留有非空 text 的问题（AI 偶尔会返回空问题，不能塞给前端）。"""
+    result = []
+    for item in raw or []:
+        if isinstance(item, str):
+            text, target = item.strip(), None
+        elif isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+            target = item.get("target")
+        else:
+            continue
+        if text:
+            result.append({"text": text, "target": target})
+    return result
+
+
 def _row_to_view(row) -> dict:
-    questions = json.loads(row["questions"] or "[]")
+    questions = _clean_questions(json.loads(row["questions"] or "[]"))
     asked = int(row["asked_count"] or 0)
     current = questions[asked] if asked < len(questions) else None
+    status = row["status"]
+    if status == "open" and current is None:
+        # 没有可问的问题就不该继续显示「进行中」，前端收到 closed 会自行收尾。
+        status = "closed"
     return {
         "session_id": row["id"],
-        "status": row["status"],
+        "status": status,
         "question": current["text"] if current else None,
         "questions": questions[asked:],
         "context_event_ids": json.loads(row["event_ids"] or "[]"),
@@ -107,31 +128,44 @@ async def start(payload: ChatStart, request: Request) -> dict:
     decision = await followup.assess(
         worker.provider, entry["content"], events, recent
     )
-    if not decision.get("continue") or not decision.get("questions"):
+    questions = _clean_questions(decision.get("questions"))
+    if not decision.get("continue") or not questions:
         return _closed_view(
             None, decision.get("closing") or "这条记录已经比较完整了，先记在这里。"
         )
 
     now = now_iso()
     session_id = uuid7()
-    with db.write(immediate=True) as conn:
-        conn.execute(
-            "INSERT INTO followup_sessions (id, entry_id, event_ids, questions,"
-            " asked_count, short_answers, status, stop_reason, created_at, updated_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (
-                session_id,
-                entry["id"],
-                json.dumps([event["id"] for event in events]),
-                json.dumps(decision["questions"], ensure_ascii=False),
-                0,
-                0,
-                "open",
-                None,
-                now,
-                now,
-            ),
-        )
+    try:
+        with db.write(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO followup_sessions (id, entry_id, event_ids, questions,"
+                " asked_count, short_answers, status, stop_reason, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    session_id,
+                    entry["id"],
+                    json.dumps([event["id"] for event in events]),
+                    json.dumps(questions, ensure_ascii=False),
+                    0,
+                    0,
+                    "open",
+                    None,
+                    now,
+                    now,
+                ),
+            )
+    except sqlite3.IntegrityError:
+        # 唯一索引保证一个 entry 只有一个 open 会话；并发时返回已存在的那个。
+        with db.read() as conn:
+            row = conn.execute(
+                "SELECT * FROM followup_sessions WHERE entry_id = ? AND status = 'open'"
+                " ORDER BY created_at DESC LIMIT 1",
+                (entry["id"],),
+            ).fetchone()
+        if row is None:
+            raise
+        return _row_to_view(row)
     with db.read() as conn:
         row = _load_session(conn, session_id)
     view = _row_to_view(row)
@@ -147,7 +181,7 @@ async def message(payload: ChatMessage, request: Request) -> dict:
         row = _load_session(conn, payload.session_id)
         if row["status"] != "open":
             raise api_error(409, "session_closed", "这个追问会话已经结束")
-        questions = json.loads(row["questions"] or "[]")
+        questions = _clean_questions(json.loads(row["questions"] or "[]"))
         asked = int(row["asked_count"] or 0)
         short_answers = int(row["short_answers"] or 0)
 
@@ -195,14 +229,15 @@ async def message(payload: ChatMessage, request: Request) -> dict:
             )
         except Exception:  # noqa: BLE001 - 模型不可用时不再追加问题
             decision = {"continue": False, "question": None, "closing": None}
-        if not decision.get("continue") or not decision.get("question"):
+        next_items = _clean_questions([decision.get("question")])
+        if not decision.get("continue") or not next_items:
             with db.write() as conn:
                 _close(conn, row["id"], "ai_closed")
             return {
                 **_closed_view(row["id"], decision.get("closing") or closing),
                 "reply_to": entry_id,
             }
-        question = decision["question"]
+        question = next_items[0]
         questions.append(question)
 
     with db.write() as conn:

@@ -232,3 +232,8 @@ uv run python scripts/pack_astrbot_plugin.py   # 生成 dist/astrbot_plugin_tree
 它产生的日记和主动消息会以 `astrbot` 来源写回 TreeRing。已安装的陪伴插件不用改配置，
 配置里 `/桥接` 可以查看连接状态。除此之外，插件还开放 `treering_search_timeline` 与
 `treering_remember` 两个 LLM 工具，其他会用工具的插件也能检索/记录时间线。
+
+## 关联与话题
+
+- 抽取出的跨事件关联先以 `proposed` 状态存在；时间线页顶部会出现「这两件事可能相关」的轻提示，可以「关联」或「忽略」，忽略过的不会再提。
+- `/topics` 是话题聚合页：话题来自实体、章节主题和常见人生关键词，只做聚合浏览，不会改写事件；也可以在建议里点「加入」自建。
