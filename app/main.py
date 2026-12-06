@@ -34,6 +34,8 @@ from .routers import (
 from .routers import settings as settings_api
 from .routers import trash as trash_api
 
+log = logging.getLogger("treering.main")
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -56,6 +58,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cfg = store.effective()
         tz_name = cfg["ui"].get("timezone") or "Asia/Shanghai"
         db.ensure_vec(cfg["embedding"]["dim"], cfg["embedding"].get("model"))
+        if db.vector_rebuilt:
+            log.warning(
+                "向量缓存已按新模型/维度重建，旧向量已清空；"
+                "请运行 `uv run python scripts/reembed_all.py` 重新生成，"
+                "否则语义检索暂时为空（P7：向量是可丢弃缓存）。"
+            )
         bundle = build_bundle(cfg, store, settings)
         worker = PipelineWorker(db, bundle, tz_name=tz_name)
         await worker.start()
