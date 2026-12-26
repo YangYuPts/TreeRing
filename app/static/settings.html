@@ -109,8 +109,8 @@
 
       <div class="data-section" id="data-full-section">
         <h3>完整备份（设置 + 数据）</h3>
-        <p class="hint">包含全部记忆数据，以及模型提供商、角色、界面偏好、回收站、主动提问等全部设置和 API Key。<strong>API Key 会以明文保存在备份文件里，请妥善保管。</strong></p>
-        <p class="hint">导入会<strong>同时覆盖当前的全部设置与记忆数据</strong>；导入前会自动把当前完整状态（设置 + 数据）备份到服务器的 <code>data/backups/</code> 目录。</p>
+        <p class="hint">包含全部记忆数据，以及模型提供商、角色、界面偏好、回收站、主动提问等全部设置。导出时可输入密码加密：<strong>只有加密导出才会把 API Key 一起保存</strong>；不设密码则不加密，也<strong>不保存 API Key</strong>。</p>
+        <p class="hint">导入会<strong>同时覆盖当前的全部设置与记忆数据</strong>；加密备份需要输入导出时的密码。备份未含 API Key 时，当前环境的 API Key 保持不变。导入前会自动把当前完整状态（设置 + 数据）备份到服务器的 <code>data/backups/</code> 目录。</p>
         <div class="data-actions">
           <button id="export-full" type="button">导出完整备份</button>
           <button id="import-full" type="button">导入完整备份…</button>
@@ -121,7 +121,7 @@
 
       <div class="data-section" id="data-only-section">
         <h3>仅数据</h3>
-        <p class="hint">只包含记忆数据：记录、事件、实体、章节、话题、关联、追问、聊天与故事。不包含模型设置、API Key 和向量缓存（导入后向量会自动重建）。</p>
+        <p class="hint">只包含记忆数据：记录、事件、实体、章节、话题、关联、追问、聊天与故事。不包含模型设置、API Key 和向量缓存（导入后向量会自动重建）。导出时同样可以选择用密码加密（加密后导入时需要输入密码）。</p>
         <p class="hint">导入会<strong>覆盖当前全部记忆数据</strong>，模型设置与 API Key 保持不变；导入前会自动把当前数据备份到服务器的 <code>data/backups/</code> 目录。</p>
         <div class="data-actions">
           <button id="export-data" type="button">仅导出数据</button>
@@ -203,6 +203,40 @@
         <button id="p-test" type="button">测试这个提供商</button>
         <button type="button" id="p-cancel">取消</button>
         <button id="p-save" type="button" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="export-dialog" class="editor">
+    <form id="export-form" method="dialog">
+      <h3 id="export-title">导出备份</h3>
+      <p id="export-hint" class="hint"></p>
+      <label>备份密码（至少 6 位；留空表示不加密）
+        <input id="export-password" type="password" autocomplete="new-password">
+      </label>
+      <label>再次输入密码
+        <input id="export-password2" type="password" autocomplete="new-password">
+      </label>
+      <p class="hint">填写密码后，备份文件会用 AES-256-GCM 加密，只有知道密码的人才能导入；不设密码则不加密，且<strong>不会保存 API Key</strong>。</p>
+      <p id="export-status" class="status" role="status"></p>
+      <div class="editor-actions">
+        <button id="export-cancel" type="button">取消</button>
+        <button id="export-confirm" type="button" class="primary">开始导出</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="import-password-dialog" class="editor">
+    <form id="import-password-form" method="dialog">
+      <h3>输入备份密码</h3>
+      <p class="hint">这个备份文件已加密，请输入导出时设置的密码。</p>
+      <label>备份密码
+        <input id="import-password" type="password" autocomplete="off">
+      </label>
+      <p id="import-password-status" class="status" role="status"></p>
+      <div class="editor-actions">
+        <button id="import-password-cancel" type="button">取消</button>
+        <button id="import-password-confirm" type="button" class="primary">解密并导入</button>
       </div>
     </form>
   </dialog>

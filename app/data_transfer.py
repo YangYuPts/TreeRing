@@ -3,8 +3,9 @@
 两种范围：
 - `data`（仅数据）：记录、事件、实体、关联、章节、话题、追问/聊天、故事视图等用户数据；
   不包含模型设置（app_settings）、API Key（.env）、向量缓存、任务队列状态。
-- `full`（设置 + 数据）：在 `data` 之上附带 `settings`（app_settings 原样 + AI 密钥）；
-  密钥按用户选择写进备份文件（明文），导入时一并恢复到库与 `.env`。
+- `full`（设置 + 数据）：在 `data` 之上附带 `settings`（app_settings 原样）；
+  只有用户输入密码、整份加密的导出才把 AI 密钥写进 `settings.secrets`（见
+  `app/backup_crypto.py`），不加密的导出绝不包含密钥。
 
 导入为「整体覆盖」：先校验整份文件，再在一个事务里替换对应数据；
 替换前把当前数据（full 时含设置与密钥）自动备份到数据库同目录的 backups/ 下。
@@ -61,11 +62,14 @@ def _columns(conn: sqlite3.Connection, table: str) -> list[str]:
     return [row["name"] for row in rows]
 
 
-def build_export(db: Database, store: ConfigStore | None = None) -> dict[str, Any]:
+def build_export(
+    db: Database, store: ConfigStore | None = None, *, include_secrets: bool = True
+) -> dict[str, Any]:
     """只读快照：同一读事务内导出全部用户数据表。
 
-    传入 `store` 时额外附带全部应用设置与 AI 密钥（`scope = "full"`）；
-    不传则只导出数据（`scope = "data"`）。
+    传入 `store` 时额外附带应用设置（`scope = "full"`）；不传则只导出数据
+    （`scope = "data"`）。`include_secrets=False` 时完整备份**不含 API Key**
+    （用于不加密的导出；携带密钥的备份必须先整份加密）。
     """
     tables: dict[str, list[dict[str, Any]]] = {}
     with db.read() as conn:
@@ -87,7 +91,7 @@ def build_export(db: Database, store: ConfigStore | None = None) -> dict[str, An
         "tables": tables,
     }
     if store is not None:
-        payload["settings"] = store.export_settings()
+        payload["settings"] = store.export_settings(include_secrets=include_secrets)
     return payload
 
 

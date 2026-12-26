@@ -63,9 +63,11 @@ function dataStatus(scope, text, isError = false) {
   el.classList.toggle("error", Boolean(isError));
 }
 
-/* ---------- 数据导出与导入（完整备份 / 仅数据） ---------- */
+/* ---------- 数据导出与导入（完整备份 / 仅数据；可选密码加密） ---------- */
 
 const DATA_INPUTS = { data: "#import-file", full: "#import-full-file" };
+let exportScope = "data";
+let pendingImport = null;
 
 function describeCounts(counts) {
   return (
@@ -74,15 +76,48 @@ function describeCounts(counts) {
   );
 }
 
-async function exportData(scope = "data") {
+function openExportDialog(scope = "data") {
   if (!token()) {
     openTokenDialog();
     return;
   }
-  dataStatus(scope, "正在打包导出…");
+  exportScope = scope;
+  $("#export-title").textContent =
+    scope === "full" ? "导出完整备份（设置 + 数据）" : "导出仅数据备份";
+  $("#export-hint").textContent =
+    scope === "full"
+      ? "包含全部设置与记忆数据。填写密码会加密备份并保存 API Key；留空则不加密、不保存 API Key。"
+      : "只包含记忆数据，不包含设置与 API Key。填写密码会加密备份，导入时需要输入同一密码。";
+  $("#export-password").value = "";
+  $("#export-password2").value = "";
+  const statusEl = $("#export-status");
+  statusEl.textContent = "";
+  statusEl.classList.remove("error");
+  $("#export-dialog").showModal();
+}
+
+async function confirmExport() {
+  const statusEl = $("#export-status");
+  const fail = (message) => {
+    statusEl.textContent = message;
+    statusEl.classList.add("error");
+  };
+  const password = $("#export-password").value;
+  if (password && password.length < 6) return fail("密码至少 6 位；留空表示不加密");
+  if (password !== $("#export-password2").value) return fail("两次输入的密码不一致");
+  const scope = exportScope;
+  const button = $("#export-confirm");
+  button.disabled = true;
+  statusEl.classList.remove("error");
+  statusEl.textContent = "正在打包导出…";
   try {
-    const resp = await fetch(`/api/v1/data/export?scope=${scope}`, {
-      headers: { Authorization: `Bearer ${token()}` },
+    const resp = await fetch("/api/v1/data/export", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token()}`,
+      },
+      body: JSON.stringify({ scope, password: password || null }),
     });
     if (resp.status === 401) {
       openTokenDialog();
@@ -96,9 +131,8 @@ async function exportData(scope = "data") {
     const disposition = resp.headers.get("Content-Disposition") || "";
     const matched = /filename="([^"]+)"/.exec(disposition);
     const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
-    const fallback = scope === "full"
-      ? `treering-full-backup-${stamp}.json`
-      : `treering-backup-${stamp}.json`;
+    const base = scope === "full" ? "treering-full-backup" : "treering-backup";
+    const fallback = `${base}-${stamp}${password ? ".encrypted" : ""}.json`;
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -107,14 +141,88 @@ async function exportData(scope = "data") {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    dataStatus(
-      scope,
-      scope === "full"
-        ? "已导出完整备份（含设置与 API Key 明文，请妥善保管）。"
-        : "已导出，请查看浏览器下载的文件。"
-    );
+    $("#export-dialog").close();
+    if (password) {
+      dataStatus(
+        scope,
+        scope === "full"
+          ? "已导出加密的完整备份（含设置、API Key 与数据，请记住密码）。"
+          : "已导出加密的仅数据备份（导入时需要输入密码）。"
+      );
+    } else {
+      dataStatus(
+        scope,
+        scope === "full"
+          ? "已导出未加密的完整备份（含设置，不含 API Key）。"
+          : "已导出未加密的仅数据备份，请查看浏览器下载的文件。"
+      );
+    }
   } catch (err) {
-    dataStatus(scope, `导出失败：${err.message}`, true);
+    fail(`导出失败：${err.message}`);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function importPreviewMessage(payload, fileScope, scope, filename) {
+  const tables = payload.tables || {};
+  const lines = Object.entries(tables).map(
+    ([name, rows]) => `${name}: ${Array.isArray(rows) ? rows.length : "?"}`
+  );
+  if (scope === "full") {
+    const settings = payload.settings || {};
+    const values = settings.values || {};
+    const secrets = settings.secrets || {};
+    const providerCount = Array.isArray(values.providers) ? values.providers.length : 0;
+    const secretNames = Object.keys(secrets);
+    const secretNote = secretNames.length
+      ? `密钥 ${secretNames.join("、")}`
+      : "密钥（无，导入后当前 API Key 保持不变）";
+    return (
+      `即将导入完整备份「${filename}」。\n\n` +
+      "这会覆盖当前的全部设置（含模型提供商与 API Key）和全部记忆数据；导入前会自动备份当前的设置与数据。\n\n" +
+      `设置：提供商 ${providerCount} 个，配置项 ${Object.keys(values).join("、") || "（无）"}，${secretNote}\n` +
+      lines.join("\n") +
+      "\n\n确定继续吗？"
+    );
+  }
+  const note = fileScope === "full"
+    ? "（该文件是完整备份；本次只导入其中的记忆数据，模型设置与 API Key 保持不变。）\n\n"
+    : "";
+  return (
+    `即将导入备份「${filename}」。\n\n` + note +
+    "这会覆盖当前全部记忆数据，模型设置与 API Key 保持不变；导入前会自动备份当前数据。\n\n" +
+    lines.join("\n") +
+    "\n\n确定继续吗？"
+  );
+}
+
+async function submitImport(scope, payload, password, input) {
+  if (!token()) {
+    openTokenDialog();
+    input.value = "";
+    return;
+  }
+  dataStatus(scope, "正在导入并校验…");
+  const body = password ? { backup: payload, password } : payload;
+  const data = await api(`/api/v1/data/import?scope=${scope}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  const counts = (data && data.counts) || {};
+  let restored = "记忆数据";
+  if (data && data.settings_restored) {
+    restored = data.secrets_restored
+      ? "全部设置、API Key 与数据"
+      : "全部设置与数据（API Key 保持不变）";
+  }
+  dataStatus(
+    scope,
+    `导入完成：已恢复${restored}（${describeCounts(counts)}）；` +
+      `当前状态已备份为 ${data.backup_file || "（无）"}，向量正在后台重建。`
+  );
+  if (scope === "full") {
+    await load().catch(() => {});
   }
 }
 
@@ -130,7 +238,19 @@ async function importData(scope = "data") {
     } catch (_err) {
       throw new Error("文件不是合法的 JSON");
     }
-    if (!payload || payload.format !== "treering-export") {
+    if (!payload || typeof payload !== "object") {
+      throw new Error("这不是 TreeRing 导出的备份文件");
+    }
+    if (payload.format === "treering-export-encrypted") {
+      pendingImport = { scope, payload, filename: file.name };
+      $("#import-password").value = "";
+      const statusEl = $("#import-password-status");
+      statusEl.textContent = "";
+      statusEl.classList.remove("error");
+      $("#import-password-dialog").showModal();
+      return;
+    }
+    if (payload.format !== "treering-export") {
       throw new Error("这不是 TreeRing 导出的备份文件");
     }
     const fileScope = payload.scope || "data";
@@ -139,53 +259,38 @@ async function importData(scope = "data") {
         "这份文件只包含数据、不含设置。请使用「仅导入数据」，或选择完整备份文件。"
       );
     }
-    const tables = payload.tables || {};
-    const lines = Object.entries(tables).map(
-      ([name, rows]) => `${name}: ${Array.isArray(rows) ? rows.length : "?"}`
-    );
-    let message;
-    if (scope === "full") {
-      const settings = payload.settings || {};
-      const values = settings.values || {};
-      const secrets = settings.secrets || {};
-      const providerCount = Array.isArray(values.providers) ? values.providers.length : 0;
-      message =
-        `即将导入完整备份「${file.name}」。\n\n` +
-        "这会覆盖当前的全部设置（含模型提供商与 API Key）和全部记忆数据；导入前会自动备份当前的设置与数据。\n\n" +
-        `设置：提供商 ${providerCount} 个，配置项 ${Object.keys(values).join("、") || "（无）"}，` +
-        `密钥 ${Object.keys(secrets).join("、") || "（无）"}\n` +
-        lines.join("\n") +
-        "\n\n确定继续吗？";
-    } else {
-      const note = fileScope === "full"
-        ? "（该文件是完整备份；本次只导入其中的记忆数据，模型设置与 API Key 保持不变。）\n\n"
-        : "";
-      message =
-        `即将导入备份「${file.name}」。\n\n` + note +
-        "这会覆盖当前全部记忆数据，模型设置与 API Key 保持不变；导入前会自动备份当前数据。\n\n" +
-        lines.join("\n") +
-        "\n\n确定继续吗？";
-    }
-    if (!window.confirm(message)) return;
-    if (!token()) {
-      openTokenDialog();
+    if (!window.confirm(importPreviewMessage(payload, fileScope, scope, file.name))) {
       return;
     }
-    dataStatus(scope, "正在导入并校验…");
-    const data = await api(`/api/v1/data/import?scope=${scope}`, {
-      method: "POST",
-      body: text,
-    });
-    const counts = (data && data.counts) || {};
-    const restored = data && data.settings_restored ? "全部设置与数据" : "记忆数据";
-    dataStatus(
-      scope,
-      `导入完成：已恢复${restored}（${describeCounts(counts)}）；` +
-        `当前状态已备份为 ${data.backup_file || "（无）"}，向量正在后台重建。`
-    );
-    if (scope === "full") {
-      await load().catch(() => {});
-    }
+    await submitImport(scope, payload, null, input);
+  } catch (err) {
+    dataStatus(scope, `导入失败：${err.message}`, true);
+  } finally {
+    input.value = "";
+  }
+}
+
+async function confirmImportPassword() {
+  if (!pendingImport) return;
+  const statusEl = $("#import-password-status");
+  const password = $("#import-password").value;
+  if (!password) {
+    statusEl.textContent = "请输入备份密码";
+    statusEl.classList.add("error");
+    return;
+  }
+  const { scope, payload, filename } = pendingImport;
+  const input = $(DATA_INPUTS[scope] || DATA_INPUTS.data);
+  const note = scope === "full"
+    ? "这会覆盖当前的全部设置（含模型提供商与 API Key）和全部记忆数据；导入前会自动备份当前状态。"
+    : "这会覆盖当前全部记忆数据，模型设置与 API Key 保持不变；导入前会自动备份当前数据。";
+  if (!window.confirm(`即将解密并导入备份「${filename}」。\n\n${note}\n\n确定继续吗？`)) {
+    return;
+  }
+  pendingImport = null;
+  $("#import-password-dialog").close();
+  try {
+    await submitImport(scope, payload, password, input);
   } catch (err) {
     dataStatus(scope, `导入失败：${err.message}`, true);
   } finally {
@@ -742,11 +847,26 @@ window.addEventListener("DOMContentLoaded", () => {
     testProvider(provider, $("#p-test"));
   });
   $("#token-save").addEventListener("click", saveTokenFromDialog);
-  $("#export-data").addEventListener("click", () => exportData("data"));
+  $("#export-data").addEventListener("click", () => openExportDialog("data"));
   $("#import-data").addEventListener("click", () => $("#import-file").click());
   $("#import-file").addEventListener("change", () => importData("data"));
-  $("#export-full").addEventListener("click", () => exportData("full"));
+  $("#export-full").addEventListener("click", () => openExportDialog("full"));
   $("#import-full").addEventListener("click", () => $("#import-full-file").click());
   $("#import-full-file").addEventListener("change", () => importData("full"));
+  $("#export-cancel").addEventListener("click", () => $("#export-dialog").close());
+  $("#export-confirm").addEventListener("click", confirmExport);
+  $("#export-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    confirmExport();
+  });
+  $("#import-password-cancel").addEventListener("click", () => {
+    pendingImport = null;
+    $("#import-password-dialog").close();
+  });
+  $("#import-password-confirm").addEventListener("click", confirmImportPassword);
+  $("#import-password-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    confirmImportPassword();
+  });
   load();
 });

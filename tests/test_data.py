@@ -190,7 +190,7 @@ def _full_settings_payload() -> dict:
     }
 
 
-def test_full_backup_restores_settings_secrets_and_data(
+def test_full_backup_without_password_omits_secrets(
     client, settings, monkeypatch
 ) -> None:
     monkeypatch.delenv("TREERING_KEY_FAKE_CHAT", raising=False)
@@ -210,17 +210,28 @@ def test_full_backup_restores_settings_secrets_and_data(
     assert "sk-full-secret-123456" not in data_only.text
     assert "settings" not in data_only.json()
 
-    # 完整导出：带设置、带明文密钥
+    # 完整导出（GET 或 POST 不带密码）：带设置值，但绝不带 API Key
     exported_resp = client.get("/api/v1/data/export?scope=full", headers=HEADERS)
     assert exported_resp.status_code == 200
     assert "treering-full-backup-" in exported_resp.headers["content-disposition"]
+    assert ".encrypted." not in exported_resp.headers["content-disposition"]
     exported = exported_resp.json()
     assert exported["scope"] == "full"
-    assert exported["settings"]["secrets"]["TREERING_KEY_FAKE_CHAT"] == "sk-full-secret-123456"
+    assert "secrets" not in exported["settings"]
     assert exported["settings"]["values"]["trash"]["retention_days"] == 11
     assert exported["settings"]["values"]["ui"]["timezone"] == "Asia/Tokyo"
+    assert "sk-full-secret-123456" not in exported_resp.text
     assert "app_settings" not in exported["tables"]
     event_count = len(exported["tables"]["events"])
+
+    no_password = client.post(
+        "/api/v1/data/export",
+        json={"scope": "full", "password": ""},
+        headers=HEADERS,
+    )
+    assert no_password.status_code == 200
+    assert "secrets" not in no_password.json()["settings"]
+    assert "sk-full-secret-123456" not in no_password.text
 
     # 改掉设置、换掉 Key、再加一条记录
     changed = client.patch(
@@ -244,6 +255,7 @@ def test_full_backup_restores_settings_secrets_and_data(
     )
     assert data_restore.status_code == 200, data_restore.text
     assert data_restore.json()["settings_restored"] is False
+    assert data_restore.json()["secrets_restored"] is False
     kept = client.get("/api/v1/settings", headers=HEADERS).json()
     assert kept["trash"]["retention_days"] == 2
     assert kept["ui"]["timezone"] == "Asia/Shanghai"
@@ -251,7 +263,7 @@ def test_full_backup_restores_settings_secrets_and_data(
         [CONTENT_A, CONTENT_B]
     )
 
-    # 完整导入：设置、密钥与数据全部恢复
+    # 完整导入未加密备份：设置恢复，密钥因备份里没有而保留当前环境的 Key
     response = client.post(
         "/api/v1/data/import?scope=full", json=exported, headers=HEADERS
     )
@@ -259,6 +271,7 @@ def test_full_backup_restores_settings_secrets_and_data(
     result = response.json()
     assert result["scope"] == "full"
     assert result["settings_restored"] is True
+    assert result["secrets_restored"] is False
     assert result["counts"]["entries"] == 2
     assert result["reembed"] == "started"
 
@@ -269,16 +282,161 @@ def test_full_backup_restores_settings_secrets_and_data(
     assert cfg["roles"]["chat_primary"] == "fake-chat"
     assert cfg["roles"]["embedding"] == "fake-embed"
     primary = next(p for p in cfg["providers"] if p["id"] == "fake-chat")
-    assert primary["key"] == {"configured": True, "hint": "…3456"}
+    assert primary["key"] == {"configured": True, "hint": "…9999"}
     env_text = settings.env_file_path.read_text(encoding="utf-8")
-    assert "TREERING_KEY_FAKE_CHAT=sk-full-secret-123456" in env_text
-    assert "sk-changed-999999" not in env_text
+    assert "TREERING_KEY_FAKE_CHAT=sk-changed-999999" in env_text
+    assert "sk-full-secret-123456" not in env_text
 
     backup_path = settings.db_path.parent / result["backup_file"]
     backup = json.loads(backup_path.read_text(encoding="utf-8"))
     assert backup["scope"] == "full"
     assert backup["settings"]["secrets"]["TREERING_KEY_FAKE_CHAT"] == "sk-changed-999999"
     assert len(backup["tables"]["entries"]) == 2
+
+    assert sorted(item["content"] for item in _entries(client)) == sorted(
+        [CONTENT_A, CONTENT_B]
+    )
+    _wait_vectors(client, 2, event_count)
+
+
+def test_encrypted_backup_roundtrip_with_password(
+    client, settings, monkeypatch
+) -> None:
+    monkeypatch.delenv("TREERING_KEY_FAKE_CHAT", raising=False)
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    patched = client.patch(
+        "/api/v1/settings",
+        json={
+            **_full_settings_payload(),
+            "provider_keys": {"fake-chat": "sk-encrypted-secret-7890"},
+        },
+        headers=HEADERS,
+    )
+    assert patched.status_code == 200, patched.text
+    _add_entry(client, CONTENT_A)
+    _add_entry(client, CONTENT_B)
+    data_export = client.get("/api/v1/data/export", headers=HEADERS).json()
+    event_count = len(data_export["tables"]["events"])
+
+    # 密码太短被拒绝
+    short = client.post(
+        "/api/v1/data/export",
+        json={"scope": "full", "password": "123"},
+        headers=HEADERS,
+    )
+    assert short.status_code == 400
+    assert short.json()["error"]["code"] == "invalid_password"
+
+    # 加密导出完整备份：整份是信封，不含明文字段、表数据与 Key
+    exported_resp = client.post(
+        "/api/v1/data/export",
+        json={"scope": "full", "password": "correct-horse-1"},
+        headers=HEADERS,
+    )
+    assert exported_resp.status_code == 200, exported_resp.text
+    assert "treering-full-backup-" in exported_resp.headers["content-disposition"]
+    assert exported_resp.headers["content-disposition"].endswith('.encrypted.json"')
+    envelope = exported_resp.json()
+    assert envelope["format"] == "treering-export-encrypted"
+    assert envelope["version"] == 1
+    assert envelope["cipher"] == "aes-256-gcm"
+    assert envelope["kdf"] == "pbkdf2-sha256"
+    assert envelope["iterations"] >= 600_000
+    assert "tables" not in envelope
+    assert "settings" not in envelope
+    assert "sk-encrypted-secret-7890" not in exported_resp.text
+
+    # 加密的仅数据备份：解密后不含设置；不能用于完整导入
+    data_encrypted = client.post(
+        "/api/v1/data/export",
+        json={"scope": "data", "password": "correct-horse-1"},
+        headers=HEADERS,
+    ).json()
+    assert data_encrypted["format"] == "treering-export-encrypted"
+    reject = client.post(
+        "/api/v1/data/import?scope=full",
+        json={"backup": data_encrypted, "password": "correct-horse-1"},
+        headers=HEADERS,
+    )
+    assert reject.status_code == 400
+    assert "不含设置" in reject.json()["error"]["message"]
+
+    # 改设置、换 Key、加一条记录
+    changed = client.patch(
+        "/api/v1/settings",
+        json={
+            **_full_settings_payload(),
+            "trash": {"retention_days": 2},
+            "provider_keys": {"fake-chat": "sk-new-key-1111"},
+        },
+        headers=HEADERS,
+    )
+    assert changed.status_code == 200, changed.text
+    _add_entry(client, CONTENT_C)
+    entries_before = _entries(client)
+    settings_before = client.get("/api/v1/settings", headers=HEADERS).json()
+    env_before = settings.env_file_path.read_text(encoding="utf-8")
+
+    # 未提供密码、密码错误：拒绝且数据与设置都不动
+    missing = client.post(
+        "/api/v1/data/import?scope=full", json=envelope, headers=HEADERS
+    )
+    assert missing.status_code == 400
+    assert missing.json()["error"]["code"] == "invalid_backup_password"
+    wrong = client.post(
+        "/api/v1/data/import?scope=full",
+        json={"backup": envelope, "password": "wrong-password"},
+        headers=HEADERS,
+    )
+    assert wrong.status_code == 400
+    assert wrong.json()["error"]["code"] == "invalid_backup_password"
+    assert _entries(client) == entries_before
+    assert client.get("/api/v1/settings", headers=HEADERS).json() == settings_before
+    assert settings.env_file_path.read_text(encoding="utf-8") == env_before
+
+    # 仅导入数据（加密完整备份需带密码）：数据恢复，设置与 Key 保持改动后的值
+    data_restore = client.post(
+        "/api/v1/data/import?scope=data",
+        json={"backup": envelope, "password": "correct-horse-1"},
+        headers=HEADERS,
+    )
+    assert data_restore.status_code == 200, data_restore.text
+    assert data_restore.json()["settings_restored"] is False
+    assert data_restore.json()["secrets_restored"] is False
+    kept = client.get("/api/v1/settings", headers=HEADERS).json()
+    assert kept["trash"]["retention_days"] == 2
+    assert sorted(item["content"] for item in _entries(client)) == sorted(
+        [CONTENT_A, CONTENT_B]
+    )
+
+    # 完整导入（带密码）：设置、密钥与数据全部恢复
+    response = client.post(
+        "/api/v1/data/import?scope=full",
+        json={"backup": envelope, "password": "correct-horse-1"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["scope"] == "full"
+    assert result["settings_restored"] is True
+    assert result["secrets_restored"] is True
+    assert result["counts"]["entries"] == 2
+    assert result["reembed"] == "started"
+
+    cfg = client.get("/api/v1/settings", headers=HEADERS).json()
+    assert cfg["trash"]["retention_days"] == 11
+    assert cfg["ui"] == {"confirm_delete": False, "timezone": "Asia/Tokyo"}
+    primary = next(p for p in cfg["providers"] if p["id"] == "fake-chat")
+    assert primary["key"] == {"configured": True, "hint": "…7890"}
+    env_text = settings.env_file_path.read_text(encoding="utf-8")
+    assert "TREERING_KEY_FAKE_CHAT=sk-encrypted-secret-7890" in env_text
+    assert "sk-new-key-1111" not in env_text
+
+    # 导入前自动备份的是当时的完整状态（含当时的 Key）
+    backup_path = settings.db_path.parent / result["backup_file"]
+    backup = json.loads(backup_path.read_text(encoding="utf-8"))
+    assert backup["scope"] == "full"
+    assert backup["settings"]["secrets"]["TREERING_KEY_FAKE_CHAT"] == "sk-new-key-1111"
 
     assert sorted(item["content"] for item in _entries(client)) == sorted(
         [CONTENT_A, CONTENT_B]
@@ -321,7 +479,7 @@ def test_full_import_rejects_data_only_and_invalid_settings(
 
     # 只允许 AI 密钥变量，不能借备份改写 AUTH_TOKEN 等
     bad = json.loads(json.dumps(full))
-    bad["settings"]["secrets"]["AUTH_TOKEN"] = "hijacked"
+    bad["settings"]["secrets"] = {"AUTH_TOKEN": "hijacked"}
     response = client.post("/api/v1/data/import?scope=full", json=bad, headers=HEADERS)
     assert response.status_code == 400
     assert "变量名" in response.json()["error"]["message"]

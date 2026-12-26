@@ -111,8 +111,13 @@ uv run uvicorn app.main:app --port 8000 --reload
 
 设置页最下方有「数据导出与导入」，分两套：
 
-- **完整备份（设置 + 数据）**：一个 JSON 文件同时包含全部模型/角色/界面设置、明文 AI 密钥和全部记忆数据，用于整机迁移或换服务器。**文件里有明文 API Key，请妥善保管**。导入时设置、密钥与数据一起恢复；导入前系统会自动把当前完整状态备份到服务器的 `data/backups/pre-import-<时间戳>.json`，然后事务替换并清空向量、后台自动重建。
+- **完整备份（设置 + 数据）**：一个 JSON 文件同时包含全部模型/角色/界面设置和全部记忆数据，用于整机迁移或换服务器。导入时设置与数据一起恢复；导入前系统会自动把当前完整状态备份到服务器的 `data/backups/pre-import-<时间戳>.json`，然后事务替换并清空向量、后台自动重建。
 - **仅数据**：只导出/导入记忆数据（记录、事件、实体、章节、话题、关联、追问、聊天与故事），不含模型设置、API Key 和向量缓存。导入只覆盖数据，当前设置与 Key 保持不变（可以导入完整备份，此时只恢复其中的数据）；导入前同样会自动备份当前数据，导入后向量在后台自动重建。
+
+两种导出都会弹出密码框（至少 6 位，可留空）：
+
+- **填了密码**：整份备份用 AES-256-GCM 加密（PBKDF2-SHA256，60 万次迭代），文件名带 `.encrypted.json`。**只有加密导出的完整备份才会保存 API Key**；导入加密备份时会弹出密码框，密码错误或文件被改动会直接拒绝，数据不动。
+- **不填密码**：导出明文 JSON 方便自己查看。**不加密就不保存 API Key**（完整备份里也只有设置值，没有密钥）；导入这种完整备份后仍使用当前环境的 API Key。不加密的备份请自己妥善保管。
 
 也可以直接调 API（`scope` 默认 `data`，完整备份传 `full`）：
 
@@ -122,6 +127,16 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" -o treering-backup.json \
 curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
   --data-binary @treering-backup.json \
   "http://127.0.0.1:8000/api/v1/data/import?scope=data"
+
+# 带密码加密导出完整备份（只有这种导出会保存 API Key）
+curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
+  -d '{"scope":"full","password":"your-password"}' \
+  -o treering-full-backup.encrypted.json \
+  "http://127.0.0.1:8000/api/v1/data/export"
+# 导入加密备份：需要把信封和密码一起提交
+curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
+  -d "{\"backup\": $(cat treering-full-backup.encrypted.json), \"password\": \"your-password\"}" \
+  "http://127.0.0.1:8000/api/v1/data/import?scope=full"
 ```
 
 ### 检索

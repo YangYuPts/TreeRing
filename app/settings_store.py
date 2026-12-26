@@ -504,9 +504,16 @@ class ConfigStore:
         log.info("已更新 %s 中的 %s（值不落日志）", self.env_path.name, variable)
 
     # --- 完整备份：设置 + 密钥 ---
-    def export_settings(self) -> dict[str, Any]:
-        """导出全部设置项（app_settings 原样）与 .env 里的 AI 密钥。"""
-        return {"values": self._rows(), "secrets": self._env_secrets()}
+    def export_settings(self, *, include_secrets: bool = True) -> dict[str, Any]:
+        """导出全部设置项（app_settings 原样）；默认附带 .env 里的 AI 密钥。
+
+        `include_secrets=False` 用于**不加密**的导出：只带设置值，绝不保存 API Key。
+        需要携带密钥时必须先由调用方用用户密码加密整个备份。
+        """
+        section: dict[str, Any] = {"values": self._rows()}
+        if include_secrets:
+            section["secrets"] = self._env_secrets()
+        return section
 
     def _env_secrets(self) -> dict[str, str]:
         """当前生效的 AI 密钥：.env 文件为底，进程环境变量覆盖。"""
@@ -542,7 +549,7 @@ class ConfigStore:
         if not isinstance(section, dict):
             raise ValueError("完整备份缺少 settings 设置段")
         values = section.get("values")
-        secrets = section.get("secrets")
+        secrets = section.get("secrets", {})
         if not isinstance(values, dict):
             raise ValueError("settings.values 必须是对象")
         if not isinstance(secrets, dict):
