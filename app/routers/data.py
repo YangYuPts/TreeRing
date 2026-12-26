@@ -10,6 +10,8 @@
   也只含设置值，**绝不保存 API Key**。
 - 导入时若文件是加密信封，必须在请求里带上同一个密码（`{"backup": 信封,
   "password": "..."}`）先解密再校验；密码错误或文件被改动返回 400，数据不动。
+- 防猜密码：同一客户端连续输错 5 次后锁定 15 分钟（429 + Retry-After），
+  期间即使密码正确也会被拒绝；成功解密或冷却期结束后计数清零。
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
 from ai.bundle import build_bundle
+from app.attempt_limit import ImportPasswordLimiter
 from app.auth import require_token
 from app.backup_crypto import (
     BackupPasswordError,
@@ -56,6 +59,29 @@ def _attachment(payload: dict, filename: str) -> Response:
         content=body,
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _limiter(request: Request) -> ImportPasswordLimiter:
+    """每个应用实例一份密码尝试限制器（按客户端 IP 计数）。"""
+    limiter = getattr(request.app.state, "import_limiter", None)
+    if limiter is None:
+        limiter = ImportPasswordLimiter()
+        request.app.state.import_limiter = limiter
+    return limiter
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _locked_error(retry_after: int):
+    minutes = max(1, (retry_after + 59) // 60)
+    return api_error(
+        429,
+        "too_many_attempts",
+        f"导入失败：密码错误次数过多，请约 {minutes} 分钟后再试",
+        headers={"Retry-After": str(retry_after)},
     )
 
 
@@ -125,6 +151,13 @@ async def import_data(
     API Key）；文件必须来自完整备份。`scope=data` 时只恢复记忆数据，设置与密钥
     保持不变（文件可以是任意一种备份，加密备份需密码解密）。
     """
+    app = request.app
+    limiter = _limiter(request)
+    client_key = _client_key(request)
+    wait = limiter.retry_after(client_key)
+    if wait:
+        raise _locked_error(wait)
+
     raw = await request.body()
     if len(raw) > MAX_IMPORT_BYTES:
         raise api_error(413, "payload_too_large", "导入失败：文件超过 50MB 上限")
@@ -153,13 +186,18 @@ async def import_data(
         try:
             payload = decrypt_backup(payload, password or "")
         except BackupPasswordError as exc:
+            remaining, locked = limiter.record_failure(client_key)
+            if locked:
+                raise _locked_error(locked) from None
             raise api_error(
-                400, "invalid_backup_password", f"导入失败：{exc}"
+                400,
+                "invalid_backup_password",
+                f"导入失败：{exc}（还可再试 {remaining} 次）",
             ) from None
         except ValueError as exc:
             raise api_error(400, "invalid_export", f"导入失败：{exc}") from None
+        limiter.reset(client_key)
 
-    app = request.app
     db = app.state.db
     store = app.state.store
     try:

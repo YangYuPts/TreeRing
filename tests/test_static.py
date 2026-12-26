@@ -15,3 +15,11 @@ def test_static_assets(client):
         response = client.get(path)
         assert response.status_code == 200, path
         assert len(response.text) > 100
+
+
+def test_settings_page_has_unencrypted_export_option(client):
+    response = client.get("/settings")
+    assert response.status_code == 200
+    assert 'id="export-no-encrypt"' in response.text
+    assert "不加密导出" in response.text
+    assert 'id="export-password-row"' in response.text

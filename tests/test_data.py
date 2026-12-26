@@ -444,6 +444,62 @@ def test_encrypted_backup_roundtrip_with_password(
     _wait_vectors(client, 2, event_count)
 
 
+def test_import_wrong_password_attempts_are_limited(client, monkeypatch) -> None:
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    _add_entry(client, CONTENT_A)
+    envelope = client.post(
+        "/api/v1/data/export",
+        json={"scope": "data", "password": "correct-horse-1"},
+        headers=HEADERS,
+    ).json()
+    assert envelope["format"] == "treering-export-encrypted"
+
+    def attempt(password: str):
+        return client.post(
+            "/api/v1/data/import?scope=data",
+            json={"backup": envelope, "password": password},
+            headers=HEADERS,
+        )
+
+    # 连续错 2 次（提示剩余次数），之后输对一次：计数清零
+    first = attempt("wrong-password")
+    assert first.status_code == 400
+    assert first.json()["error"]["code"] == "invalid_backup_password"
+    assert "还可再试 4 次" in first.json()["error"]["message"]
+    second = attempt("wrong-password")
+    assert second.status_code == 400
+    assert "还可再试 3 次" in second.json()["error"]["message"]
+    ok = attempt("correct-horse-1")
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["counts"]["entries"] == 1
+    # 清零后再错一次又是 4 次机会
+    after_reset = attempt("wrong-password")
+    assert after_reset.status_code == 400
+    assert "还可再试 4 次" in after_reset.json()["error"]["message"]
+
+    # 再错 3 次到 4 次，第 5 次错误触发锁定（429 + Retry-After）
+    for _ in range(3):
+        assert attempt("wrong-password").status_code == 400
+    locked = attempt("wrong-password")
+    assert locked.status_code == 429
+    body = locked.json()["error"]
+    assert body["code"] == "too_many_attempts"
+    assert "分钟后再试" in body["message"]
+    retry_after = int(locked.headers["Retry-After"])
+    assert 0 < retry_after <= 900
+    # 锁定期间即使密码正确也拒绝
+    still_locked = attempt("correct-horse-1")
+    assert still_locked.status_code == 429
+    assert still_locked.json()["error"]["code"] == "too_many_attempts"
+
+    # 冷却期结束后恢复尝试，正确密码可以导入
+    limiter = client.app.state.import_limiter
+    limiter.clock = lambda: 10**12
+    unlocked = attempt("correct-horse-1")
+    assert unlocked.status_code == 200, unlocked.text
+    assert unlocked.json()["ok"] is True
+
+
 def test_full_import_rejects_data_only_and_invalid_settings(
     client, settings, monkeypatch
 ) -> None:

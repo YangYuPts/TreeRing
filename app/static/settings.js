@@ -76,6 +76,18 @@ function describeCounts(counts) {
   );
 }
 
+function syncExportPasswordFields() {
+  const noEncrypt = $("#export-no-encrypt").checked;
+  for (const id of ["#export-password-row", "#export-password2-row"]) {
+    const row = $(id);
+    row.hidden = noEncrypt;
+    const input = row.querySelector("input");
+    input.disabled = noEncrypt;
+    if (noEncrypt) input.value = "";
+  }
+  $("#export-encrypt-hint").hidden = noEncrypt;
+}
+
 function openExportDialog(scope = "data") {
   if (!token()) {
     openTokenDialog();
@@ -86,10 +98,12 @@ function openExportDialog(scope = "data") {
     scope === "full" ? "导出完整备份（设置 + 数据）" : "导出仅数据备份";
   $("#export-hint").textContent =
     scope === "full"
-      ? "包含全部设置与记忆数据。填写密码会加密备份并保存 API Key；留空则不加密、不保存 API Key。"
-      : "只包含记忆数据，不包含设置与 API Key。填写密码会加密备份，导入时需要输入同一密码。";
+      ? "包含全部设置与记忆数据：选择加密导出并设置密码时，会一并保存 API Key；勾选「不加密导出」则只导出设置与数据，不含 API Key。"
+      : "只包含记忆数据，不包含设置与 API Key：选择加密导出并设置密码时，备份文件会整份加密；勾选「不加密导出」则导出明文 JSON。";
+  $("#export-no-encrypt").checked = false;
   $("#export-password").value = "";
   $("#export-password2").value = "";
+  syncExportPasswordFields();
   const statusEl = $("#export-status");
   statusEl.textContent = "";
   statusEl.classList.remove("error");
@@ -102,10 +116,18 @@ async function confirmExport() {
     statusEl.textContent = message;
     statusEl.classList.add("error");
   };
-  const password = $("#export-password").value;
-  if (password && password.length < 6) return fail("密码至少 6 位；留空表示不加密");
-  if (password !== $("#export-password2").value) return fail("两次输入的密码不一致");
   const scope = exportScope;
+  const noEncrypt = $("#export-no-encrypt").checked;
+  let password = "";
+  if (!noEncrypt) {
+    password = $("#export-password").value;
+    if (password.length < 6) {
+      return fail("密码至少 6 位；不想加密请勾选「不加密导出」");
+    }
+    if (password !== $("#export-password2").value) {
+      return fail("两次输入的密码不一致");
+    }
+  }
   const button = $("#export-confirm");
   button.disabled = true;
   statusEl.classList.remove("error");
@@ -197,13 +219,21 @@ function importPreviewMessage(payload, fileScope, scope, filename) {
   );
 }
 
-async function submitImport(scope, payload, password, input) {
+async function submitImport(scope, payload, password, input, progressEl = null) {
   if (!token()) {
     openTokenDialog();
     input.value = "";
-    return;
+    throw new Error("需要先保存 AUTH_TOKEN");
   }
-  dataStatus(scope, "正在导入并校验…");
+  const progress = (message) => {
+    if (progressEl) {
+      progressEl.classList.remove("error");
+      progressEl.textContent = message;
+    } else {
+      dataStatus(scope, message);
+    }
+  };
+  progress("正在导入并校验…");
   const body = password ? { backup: payload, password } : payload;
   const data = await api(`/api/v1/data/import?scope=${scope}`, {
     method: "POST",
@@ -224,6 +254,7 @@ async function submitImport(scope, payload, password, input) {
   if (scope === "full") {
     await load().catch(() => {});
   }
+  return data;
 }
 
 async function importData(scope = "data") {
@@ -281,19 +312,31 @@ async function confirmImportPassword() {
   }
   const { scope, payload, filename } = pendingImport;
   const input = $(DATA_INPUTS[scope] || DATA_INPUTS.data);
-  const note = scope === "full"
-    ? "这会覆盖当前的全部设置（含模型提供商与 API Key）和全部记忆数据；导入前会自动备份当前状态。"
-    : "这会覆盖当前全部记忆数据，模型设置与 API Key 保持不变；导入前会自动备份当前数据。";
-  if (!window.confirm(`即将解密并导入备份「${filename}」。\n\n${note}\n\n确定继续吗？`)) {
-    return;
+  if (!pendingImport.confirmed) {
+    const note = scope === "full"
+      ? "这会覆盖当前的全部设置（含模型提供商与 API Key）和全部记忆数据；导入前会自动备份当前状态。"
+      : "这会覆盖当前全部记忆数据，模型设置与 API Key 保持不变；导入前会自动备份当前数据。";
+    if (!window.confirm(`即将解密并导入备份「${filename}」。\n\n${note}\n\n确定继续吗？`)) {
+      return;
+    }
+    pendingImport.confirmed = true;
   }
-  pendingImport = null;
-  $("#import-password-dialog").close();
+  const button = $("#import-password-confirm");
+  button.disabled = true;
+  statusEl.classList.remove("error");
+  statusEl.textContent = "正在解密并导入…";
   try {
-    await submitImport(scope, payload, password, input);
+    await submitImport(scope, payload, password, input, statusEl);
+    pendingImport = null;
+    $("#import-password-dialog").close();
   } catch (err) {
-    dataStatus(scope, `导入失败：${err.message}`, true);
+    // 密码错误/次数过多等失败保留弹窗，方便直接重试；文件已在内存里，不用重选
+    statusEl.textContent = `导入失败：${err.message}`;
+    statusEl.classList.add("error");
+    $("#import-password").value = "";
+    $("#import-password").focus();
   } finally {
+    button.disabled = false;
     input.value = "";
   }
 }
@@ -854,6 +897,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("#import-full").addEventListener("click", () => $("#import-full-file").click());
   $("#import-full-file").addEventListener("change", () => importData("full"));
   $("#export-cancel").addEventListener("click", () => $("#export-dialog").close());
+  $("#export-no-encrypt").addEventListener("change", syncExportPasswordFields);
   $("#export-confirm").addEventListener("click", confirmExport);
   $("#export-form").addEventListener("submit", (event) => {
     event.preventDefault();

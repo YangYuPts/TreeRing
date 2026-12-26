@@ -20,9 +20,15 @@ _DEFAULT_CODES = {
 }
 
 
-def api_error(status_code: int, code: str, message: str) -> HTTPException:
+def api_error(
+    status_code: int, code: str, message: str, headers: dict[str, str] | None = None
+) -> HTTPException:
     """构造带 code 的 HTTPException，由统一处理器包装。"""
-    return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": code, "message": message},
+        headers=headers,
+    )
 
 
 def install(app: FastAPI) -> None:

@@ -211,13 +211,17 @@
     <form id="export-form" method="dialog">
       <h3 id="export-title">导出备份</h3>
       <p id="export-hint" class="hint"></p>
-      <label>备份密码（至少 6 位；留空表示不加密）
+      <label class="check-row">
+        <input id="export-no-encrypt" type="checkbox">
+        不加密导出（不保存 API Key）
+      </label>
+      <label id="export-password-row">备份密码（至少 6 位）
         <input id="export-password" type="password" autocomplete="new-password">
       </label>
-      <label>再次输入密码
+      <label id="export-password2-row">再次输入密码
         <input id="export-password2" type="password" autocomplete="new-password">
       </label>
-      <p class="hint">填写密码后，备份文件会用 AES-256-GCM 加密，只有知道密码的人才能导入；不设密码则不加密，且<strong>不会保存 API Key</strong>。</p>
+      <p id="export-encrypt-hint" class="hint">备份文件会用 AES-256-GCM 加密，只有知道密码的人才能导入；勾选「不加密导出」则导出明文 JSON，且<strong>不会保存 API Key</strong>。</p>
       <p id="export-status" class="status" role="status"></p>
       <div class="editor-actions">
         <button id="export-cancel" type="button">取消</button>
