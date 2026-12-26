@@ -104,6 +104,18 @@
       <p class="hint">0 表示不自动清理；彻底删除始终需要确认。时间线条目按此时区显示年份与「时间待定」。</p>
     </section>
 
+    <section class="card" id="data-card">
+      <h2>数据导出与导入</h2>
+      <p class="hint">导出会把全部记忆数据保存成一个 JSON 文件：记录、事件、实体、章节、话题、关联、追问、聊天与故事。不包含模型设置、API Key 和向量缓存（导入后向量会自动重建）。</p>
+      <p class="hint">导入会<strong>覆盖当前全部记忆数据</strong>，模型设置与 API Key 保持不变；导入前会自动把当前数据备份到服务器的 <code>data/backups/</code> 目录。</p>
+      <div class="data-actions">
+        <button id="export-data" type="button">导出全部数据</button>
+        <button id="import-data" type="button">导入备份文件…</button>
+        <input id="import-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="data-status" class="status" role="status"></p>
+    </section>
+
     <div class="actions">
       <button id="save" type="button" class="primary">保存设置</button>
       <button id="test-chat" type="button">测试主对话</button>

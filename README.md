@@ -107,6 +107,20 @@ uv run uvicorn app.main:app --port 8000 --reload
    - 每条提供商的 Key 单独保存：点「编辑」填 Key 再保存，会写入服务器本地 `.env` 的 `TREERING_KEY_<ID>`，数据库里没有明文，设置页只回显末四位。
 3. 点「保存设置」即时生效，无需重启。维度变化会自动重建向量缓存（P7）。
 
+### 数据备份与迁移
+
+设置页最下方有「数据导出与导入」：
+
+- **导出全部数据**：下载一个 JSON 文件（记录、事件、实体、章节、话题、关联、追问、聊天与故事），方便自己留存或迁移；不包含模型设置、API Key 和向量缓存。
+- **导入备份文件**：会**覆盖当前全部记忆数据**，模型设置与 API Key 保持不变；导入前系统会自动把当前数据备份到服务器的 `data/backups/pre-import-<时间戳>.json`，导入后向量在后台自动重建。
+- 也可以直接调 API：
+  ```bash
+  curl -H "Authorization: Bearer $AUTH_TOKEN" -o treering-backup.json \
+    http://127.0.0.1:8000/api/v1/data/export
+  curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
+    --data-binary @treering-backup.json http://127.0.0.1:8000/api/v1/data/import
+  ```
+
 ### 检索
 
 时间线上方有搜索框。也可以直接调 API：

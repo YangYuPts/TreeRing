@@ -23,6 +23,7 @@ from .config import Settings
 from .routers import (
     chapters,
     chat,
+    data,
     entries,
     events,
     health,
@@ -54,7 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         db = Database(settings.db_path, embed_dim=settings.embed_dim)
         store = ConfigStore(db, settings)
         cfg = store.effective()
@@ -95,6 +96,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             purge_task.cancel()
+            reembed_task = getattr(application.state, "reembed_task", None)
+            if reembed_task is not None and not reembed_task.done():
+                reembed_task.cancel()
+                await asyncio.gather(reembed_task, return_exceptions=True)
             await worker.stop()
             db.close()
 
@@ -115,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tasks.router,
         links.router,
         topics.router,
+        data.router,
     ):
         app.include_router(router)
 

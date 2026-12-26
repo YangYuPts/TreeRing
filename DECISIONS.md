@@ -175,10 +175,16 @@
 | D074 | 移除 worker 自动创建 followup 会话；追问只由 `/chat/start`（时间线「写一件新事」）按需创建；同一 entry 只允许一个 `status='open'` 会话（部分唯一索引 + IntegrityError 复用） | 首页聊天与时间线两套追问会重复调用模型；用户要求统一入口并修复「答完第一问返回空问题」 |
 | D075 | AstrBot 主动提问走「定时检查 + 闸门」：限频（最小间隔 / 每日上限）、免打扰时段、拒绝退避、只对配置的授权会话生效；问题写入时间线时带幂等 key | 主动打扰必须有边界；幂等 key 防止重试重复记录 |
 
+## 九、用户数据导入导出（2026-12-26）
+
+| 编号 | 决定 | 理由 |
+|---|---|---|
+| D076 | 用户数据导出为 JSON 快照（`format: treering-export`，`version: 1`），只含用户数据表（entries、entities、events、chapters、event_chapters、event_entries、event_entities、event_revisions、timeline_links、topics、topic_events、topic_probes、followup_sessions、chat_messages、story_views）；不含 `app_settings`、API Key（`.env`）、向量缓存与 pipeline 任务。导入为**整体覆盖**：先校验整份文件（缺表 / 未知字段 / 非标量 → 400 且不改数据），停 worker，自动备份当前数据到 `data/backups/pre-import-<时间戳>.json`，单事务替换并清空向量与任务队列，重启 worker 后由后台任务重嵌入；模型设置与 API Key 保持原样 | P6 用户数据可带走；导入失败不能破坏现有数据；向量是可丢弃缓存（P7）；入口放在设置页，不引入新的运维依赖 |
+
 ## 附：本文件维护清单
 
 - [ ] 每次架构变更 → 追加一行，并回改 `PROJECT.md` 对应章节
 - [ ] 决策被推翻 → 旧行加删除线 + 指向新编号，不删除历史
 - [ ] 新对话开场 → Harness 先读 `PROJECT.md` + 本文件（PROJECT.md §12.4 要求）
 
-*最后更新：2026-12-06**
+*最后更新：2026-12-26**

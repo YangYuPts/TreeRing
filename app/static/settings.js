@@ -56,6 +56,94 @@ function providerStatus(text, isError = false) {
   el.classList.toggle("error", Boolean(isError));
 }
 
+function dataStatus(text, isError = false) {
+  const el = $("#data-status");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("error", Boolean(isError));
+}
+
+/* ---------- 数据导出与导入 ---------- */
+
+async function exportData() {
+  if (!token()) {
+    openTokenDialog();
+    return;
+  }
+  dataStatus("正在打包导出…");
+  try {
+    const resp = await fetch("/api/v1/data/export", {
+      headers: { Authorization: `Bearer ${token()}` },
+    });
+    if (resp.status === 401) {
+      openTokenDialog();
+      throw new Error("未授权");
+    }
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      throw new Error((data && data.error && data.error.message) || `HTTP ${resp.status}`);
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    link.href = url;
+    link.download = `treering-backup-${stamp}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    dataStatus("已导出，请查看浏览器下载的文件。");
+  } catch (err) {
+    dataStatus(`导出失败：${err.message}`, true);
+  }
+}
+
+async function importData() {
+  const input = $("#import-file");
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch (_err) {
+      throw new Error("文件不是合法的 JSON");
+    }
+    if (!payload || payload.format !== "treering-export") {
+      throw new Error("这不是 TreeRing 导出的备份文件");
+    }
+    const tables = (payload && payload.tables) || {};
+    const lines = Object.entries(tables).map(
+      ([name, rows]) => `${name}: ${Array.isArray(rows) ? rows.length : "?"}`
+    );
+    const ok = window.confirm(
+      `即将导入备份「${file.name}」。\n\n` +
+        "这会覆盖当前全部记忆数据，模型设置与 API Key 保持不变；导入前会自动备份当前数据。\n\n" +
+        lines.join("\n") +
+        "\n\n确定继续吗？"
+    );
+    if (!ok) return;
+    if (!token()) {
+      openTokenDialog();
+      return;
+    }
+    dataStatus("正在导入并校验…");
+    const data = await api("/api/v1/data/import", { method: "POST", body: text });
+    const counts = (data && data.counts) || {};
+    dataStatus(
+      `导入完成：记录 ${counts.entries || 0}、事件 ${counts.events || 0}、` +
+        `实体 ${counts.entities || 0}、话题 ${counts.topics || 0}；` +
+        `当前数据已备份为 ${data.backup_file || "（无）"}，向量正在后台重建。`
+    );
+  } catch (err) {
+    dataStatus(`导入失败：${err.message}`, true);
+  } finally {
+    input.value = "";
+  }
+}
+
 /* ---------- 加载与渲染 ---------- */
 
 async function load() {
@@ -605,5 +693,8 @@ window.addEventListener("DOMContentLoaded", () => {
     testProvider(provider, $("#p-test"));
   });
   $("#token-save").addEventListener("click", saveTokenFromDialog);
+  $("#export-data").addEventListener("click", exportData);
+  $("#import-data").addEventListener("click", () => $("#import-file").click());
+  $("#import-file").addEventListener("change", importData);
   load();
 });

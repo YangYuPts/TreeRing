@@ -20,9 +20,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ai.bundle import build_bundle  # noqa: E402
 from app.config import Settings  # noqa: E402
+from app.reembed import reembed_all  # noqa: E402
 from app.settings_store import ConfigStore  # noqa: E402
 from models.db import Database  # noqa: E402
-from models.vector import pack, stats  # noqa: E402
+from models.vector import stats  # noqa: E402
 
 
 def _print_status(db: Database, model: str | None, dim: int) -> dict:
@@ -57,54 +58,17 @@ async def _run(db_path: Path | None, status_only: bool) -> int:
         if status_only:
             return 0
         bundle = build_bundle(cfg, store, settings)
-
-        with db.read() as conn:
-            entries = conn.execute(
-                "SELECT id, content FROM entries WHERE deleted_at IS NULL"
-            ).fetchall()
-            events = conn.execute(
-                "SELECT id, title, description FROM events"
-                " WHERE status NOT IN ('deleted', 'merged')"
-            ).fetchall()
-
-        done = 0
-        failed = 0
-        for row in entries:
-            try:
-                vector = await bundle.embed(row["content"])
-                with db.write() as conn:
-                    conn.execute(
-                        "DELETE FROM vec_entries WHERE entry_id = ?", (row["id"],)
-                    )
-                    conn.execute(
-                        "INSERT INTO vec_entries (entry_id, embedding) VALUES (?, ?)",
-                        (row["id"], pack(vector)),
-                    )
-                done += 1
-            except Exception as exc:  # noqa: BLE001 - 单条失败继续，最后统一报告
-                failed += 1
-                print(f"[WARN] entry {row['id']}: {exc}", file=sys.stderr)
-
-        for row in events:
-            text = "\n".join(part for part in (row["title"], row["description"]) if part)
-            try:
-                vector = await bundle.embed(text)
-                with db.write() as conn:
-                    conn.execute("DELETE FROM vec_events WHERE event_id = ?", (row["id"],))
-                    conn.execute(
-                        "INSERT INTO vec_events (event_id, embedding) VALUES (?, ?)",
-                        (row["id"], pack(vector)),
-                    )
-                done += 1
-            except Exception as exc:  # noqa: BLE001
-                failed += 1
-                print(f"[WARN] event {row['id']}: {exc}", file=sys.stderr)
-
-        print(
-            f"reembedded {done} items (entries={len(entries)}, events={len(events)},"
-            f" model={model!r}, dim={dim}), failed={failed}"
+        result = await reembed_all(
+            db,
+            bundle,
+            on_error=lambda msg: print(f"[WARN] {msg}", file=sys.stderr),
         )
-        return 0 if failed == 0 else 1
+        print(
+            f"reembedded {result['embedded']} items (entries={result['entries']},"
+            f" events={result['events']}, model={model!r}, dim={dim}),"
+            f" failed={result['failed']}"
+        )
+        return 0 if result["failed"] == 0 else 1
     finally:
         db.close()
 

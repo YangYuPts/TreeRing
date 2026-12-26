@@ -617,6 +617,16 @@ topics  ──< topic_probes >── entries
 | POST | `/settings/test-embedding` | 测试嵌入（同上，返回维度） |
 | GET | `/settings/env-name` | 该提供商 Key 会写入的 `.env` 变量名 |
 
+#### 数据（data）
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/data/export` | 导出全部用户记忆数据为 JSON 附件（`treering-backup-YYYYmmdd-HHMMSS.json`） |
+| POST | `/data/import` | 覆盖导入导出文件：校验 → 停 worker → 自动备份当前数据 → 事务替换 → 重启并后台重建向量 |
+
+导出文件结构：`{"format": "treering-export", "version": 1, "exported_at": "...", "app_version": "...", "tables": {表名: [行...]}}`。包含 `entries` / `entities` / `events` / `chapters` / `event_chapters` / `event_entries` / `event_entities` / `event_revisions` / `timeline_links` / `topics` / `topic_events` / `topic_probes` / `followup_sessions` / `chat_messages` / `story_views`；**不含** `app_settings`（模型设置）、API Key（`.env`）、向量缓存与 `pipeline_jobs` / `pipeline_failures`。导入会清空任务队列，并清空 `vec_entries` / `vec_events` 后由后台任务重嵌入。
+
+导入响应：`{"ok": true, "imported_at": "...", "counts": {表名: 行数}, "backup_file": "backups/pre-import-<时间戳>.json", "reembed": "started"}`。文件缺表、含未知字段、值不是标量或写入时外键冲突都会返回 400 `invalid_export`，且当前数据保持不变。
+
 **设置项（v2：多提供商 + 角色绑定）**
 ```json
 {
@@ -983,6 +993,8 @@ services:
 - 备份文件同步到另一台机器或对象存储。
 - 保留最近 30 天。
 - **恢复演练**：至少一次完整恢复测试，确认备份可用。
+- **设置页「数据导出与导入」**：可导出人类可读的 JSON 快照（仅用户数据，不含模型设置/API Key/向量缓存/任务队列）；导入为整体覆盖，导入前系统会自动把当前数据备份到 `data/backups/pre-import-<时间戳>.json`，随后在单个事务里替换数据并清空向量、后台重嵌入。
+- 导出 / 导入接口：`GET /api/v1/data/export`、`POST /api/v1/data/import`（均需 Bearer token）。
 
 ### 10.4 日志与监控
 - 结构化日志（JSON），记录 API 请求、管道步骤、AI 调用耗时与错误。
