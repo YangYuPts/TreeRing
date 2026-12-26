@@ -19,6 +19,7 @@ import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.timeutil import now_iso
 from app.vendors import VENDORS
@@ -40,6 +41,13 @@ ENV_KEY = "AI_API_KEY"
 KEY_PREFIX = "TREERING_KEY_"
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+# .env 里属于「设置」的密钥变量（导出完整备份时收集、导入时整体替换）
+SECRET_NAME_RE = re.compile(r"^(?:AI_API_KEY|TREERING_KEY_[A-Za-z0-9_]+)$")
+# 完整备份 settings.values 允许出现的配置项（与 app_settings 表的 key 对应）
+SETTING_KEYS = frozenset(
+    {"providers", "roles", "ui", "trash", "proactive", "primary", "fallback", "embedding"}
+)
 
 MAX_PROVIDERS = 30
 MAX_FALLBACKS = 5
@@ -261,8 +269,10 @@ class ConfigStore:
             }
 
     def effective(self) -> dict[str, Any]:
+        return self._cfg_from_rows(self._rows())
+
+    def _cfg_from_rows(self, rows: dict[str, Any], *, strict: bool = False) -> dict[str, Any]:
         cfg = _defaults(self.settings)
-        rows = self._rows()
 
         saved_roles = rows.get("roles")
         try:
@@ -272,7 +282,9 @@ class ConfigStore:
                 providers, saved_roles = self._from_legacy(rows)
             else:
                 providers = cfg["providers"]
-        except ValueError as exc:
+        except (ValueError, TypeError, AttributeError) as exc:
+            if strict:
+                raise ValueError(f"模型提供商配置无效：{exc}") from exc
             log.warning("设置里的提供商配置不可用（%s），回退到默认提供商", exc)
             providers = cfg["providers"]
             saved_roles = None
@@ -280,7 +292,9 @@ class ConfigStore:
             saved_roles = cfg["roles"]
         try:
             roles = normalize_roles(providers, saved_roles)
-        except ValueError as exc:
+        except (ValueError, TypeError, AttributeError) as exc:
+            if strict:
+                raise ValueError(f"模型角色配置无效：{exc}") from exc
             log.warning("角色绑定与提供商不一致（%s），按提供商顺序重新推断", exc)
             roles = _roles_from_providers(providers)
         cfg["providers"] = providers
@@ -488,3 +502,145 @@ class ConfigStore:
         self.env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
         os.environ[variable] = value
         log.info("已更新 %s 中的 %s（值不落日志）", self.env_path.name, variable)
+
+    # --- 完整备份：设置 + 密钥 ---
+    def export_settings(self) -> dict[str, Any]:
+        """导出全部设置项（app_settings 原样）与 .env 里的 AI 密钥。"""
+        return {"values": self._rows(), "secrets": self._env_secrets()}
+
+    def _env_secrets(self) -> dict[str, str]:
+        """当前生效的 AI 密钥：.env 文件为底，进程环境变量覆盖。"""
+        found: dict[str, str] = {}
+        if self.env_path.exists():
+            for line in self.env_path.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#") or "=" not in stripped:
+                    continue
+                name, _, value = stripped.partition("=")
+                name = name.strip()
+                if not SECRET_NAME_RE.match(name):
+                    continue
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                    value = value[1:-1]
+                if value:
+                    found[name] = value
+        for name in [item for item in os.environ if SECRET_NAME_RE.match(item)]:
+            value = (os.environ.get(name) or "").strip()
+            if value:
+                found[name] = value
+            else:
+                found.pop(name, None)
+        if not found.get(ENV_KEY):
+            legacy = (self.settings.ai_api_key or "").strip()
+            if legacy:
+                found[ENV_KEY] = legacy
+        return found
+
+    def validate_settings(self, section: Any) -> tuple[dict[str, Any], dict[str, str]]:
+        """校验完整备份里的 settings 段，返回清洗后的 (values, secrets)；不落盘、不联网。"""
+        if not isinstance(section, dict):
+            raise ValueError("完整备份缺少 settings 设置段")
+        values = section.get("values")
+        secrets = section.get("secrets")
+        if not isinstance(values, dict):
+            raise ValueError("settings.values 必须是对象")
+        if not isinstance(secrets, dict):
+            raise ValueError("settings.secrets 必须是对象")
+        unknown = [str(key) for key in values if key not in SETTING_KEYS]
+        if unknown:
+            raise ValueError(f"设置段含未知配置项：{', '.join(unknown[:3])}")
+
+        cleaned_secrets: dict[str, str] = {}
+        for name, value in secrets.items():
+            if not isinstance(name, str) or not SECRET_NAME_RE.match(name):
+                raise ValueError(f"settings.secrets 含不支持的变量名：{name!r}")
+            if not isinstance(value, str):
+                raise ValueError(f"settings.secrets.{name} 必须是文本")
+            if value.strip():
+                cleaned_secrets[name] = value.strip()
+
+        if "roles" in values and not isinstance(values["roles"], dict):
+            raise ValueError("settings.values.roles 必须是对象")
+        ui = values.get("ui")
+        if ui is not None:
+            if not isinstance(ui, dict):
+                raise ValueError("settings.values.ui 必须是对象")
+            zone = ui.get("timezone")
+            if zone:
+                if not isinstance(zone, str):
+                    raise ValueError("时区名称不合法")
+                try:
+                    ZoneInfo(zone)
+                except (ZoneInfoNotFoundError, ValueError) as exc:
+                    raise ValueError(f"时区名称不合法：{zone!r}") from exc
+            if "confirm_delete" in ui and not isinstance(ui["confirm_delete"], bool):
+                raise ValueError("ui.confirm_delete 必须是布尔值")
+        trash = values.get("trash")
+        if trash is not None:
+            if not isinstance(trash, dict):
+                raise ValueError("settings.values.trash 必须是对象")
+            days = trash.get("retention_days", 30)
+            if not isinstance(days, int) or isinstance(days, bool) or not 0 <= days <= 3650:
+                raise ValueError("回收站保留天数必须是 0-3650 的整数")
+        proactive = values.get("proactive")
+        if proactive is not None:
+            if not isinstance(proactive, dict):
+                raise ValueError("settings.values.proactive 必须是对象")
+            if proactive.get("trigger", "on_open") not in TRIGGERS:
+                raise ValueError(f"主动提问触发方式不合法：{proactive.get('trigger')!r}")
+            limit = proactive.get("limit", 1)
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 5:
+                raise ValueError("主动提问条数必须是 1-5 的整数")
+
+        try:
+            cfg = self._cfg_from_rows(values, strict=True)
+        except (ValueError, TypeError, AttributeError) as exc:
+            if isinstance(exc, ValueError):
+                raise
+            raise ValueError(f"设置段格式不正确：{exc}") from exc
+
+        from ai.bundle import build_provider
+
+        by_id = {p["id"]: p for p in cfg["providers"]}
+        roles = cfg["roles"]
+        for provider_id in [
+            roles.get("chat_primary"),
+            *(roles.get("chat_fallbacks") or []),
+            roles.get("embedding"),
+        ]:
+            if not provider_id or provider_id not in by_id:
+                continue
+            secret = (
+                cleaned_secrets.get(provider_key_env(provider_id))
+                or cleaned_secrets.get(ENV_KEY)
+                or self.settings.ai_api_key
+                or ""
+            )
+            try:
+                build_provider(by_id[provider_id], secret, self.settings)
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"提供商 {provider_id!r} 配置无效：{exc}") from exc
+        return values, cleaned_secrets
+
+    def write_secrets(self, secrets: dict[str, str]) -> None:
+        """用导入的密钥整体替换 .env 与进程环境里的 TREERING_KEY_* / AI_API_KEY。"""
+        lines: list[str] = []
+        if self.env_path.exists():
+            for line in self.env_path.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                name = stripped.partition("=")[0].strip() if "=" in stripped else ""
+                if name and SECRET_NAME_RE.match(name):
+                    continue
+                lines.append(line)
+        for name, value in secrets.items():
+            lines.append(f"{name}={value}")
+        self.env_path.parent.mkdir(parents=True, exist_ok=True)
+        self.env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        for name in [item for item in os.environ if SECRET_NAME_RE.match(item)]:
+            if name not in secrets:
+                os.environ.pop(name, None)
+        for name, value in secrets.items():
+            os.environ[name] = value
+        self.settings.ai_api_key = secrets.get(ENV_KEY, "")
+        log.info("已用导入的密钥更新 %s 中的 AI 密钥变量（值不落日志）", self.env_path.name)

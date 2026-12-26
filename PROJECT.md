@@ -620,12 +620,14 @@ topics  ──< topic_probes >── entries
 #### 数据（data）
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/data/export` | 导出全部用户记忆数据为 JSON 附件（`treering-backup-YYYYmmdd-HHMMSS.json`） |
-| POST | `/data/import` | 覆盖导入导出文件：校验 → 停 worker → 自动备份当前数据 → 事务替换 → 重启并后台重建向量 |
+| GET | `/data/export?scope=data\|full` | 导出为 JSON 附件。`data`（默认）：仅用户记忆数据，文件名 `treering-backup-YYYYmmdd-HHMMSS.json`；`full`：用户记忆数据 + 全部模型设置 + 明文 AI 密钥，文件名 `treering-full-backup-YYYYmmdd-HHMMSS.json` |
+| POST | `/data/import?scope=data\|full` | 覆盖导入。`data`：只替换用户数据（可导入完整备份，忽略其中的设置与密钥），模型设置与 API Key 保持不变；`full`：同时恢复设置与 AI 密钥（只接受 `scope=full` 的备份，校验通过后才动数据）。流程：校验 → 停 worker → 自动备份当前数据 → 事务替换 → 重启并后台重建向量 |
 
-导出文件结构：`{"format": "treering-export", "version": 1, "exported_at": "...", "app_version": "...", "tables": {表名: [行...]}}`。包含 `entries` / `entities` / `events` / `chapters` / `event_chapters` / `event_entries` / `event_entities` / `event_revisions` / `timeline_links` / `topics` / `topic_events` / `topic_probes` / `followup_sessions` / `chat_messages` / `story_views`；**不含** `app_settings`（模型设置）、API Key（`.env`）、向量缓存与 `pipeline_jobs` / `pipeline_failures`。导入会清空任务队列，并清空 `vec_entries` / `vec_events` 后由后台任务重嵌入。
+导出文件结构：`{"format": "treering-export", "version": 1, "scope": "data"|"full", "exported_at": "...", "app_version": "...", "tables": {表名: [行...]}}`。`tables` 包含 `entries` / `entities` / `events` / `chapters` / `event_chapters` / `event_entries` / `event_entities` / `event_revisions` / `timeline_links` / `topics` / `topic_events` / `topic_probes` / `followup_sessions` / `chat_messages` / `story_views`；**不含**向量缓存与 `pipeline_jobs` / `pipeline_failures`。`full` 额外带 `"settings": {"values": {配置项: 值}, "secrets": {"变量名": 明文密钥}}`（配置项对应 `app_settings` 的 providers / roles / ui / trash / proactive；密钥为 `.env` 中的 `TREERING_KEY_*` 与 `AI_API_KEY`）。导入会清空任务队列，并清空 `vec_entries` / `vec_events` 后由后台任务重嵌入。
 
-导入响应：`{"ok": true, "imported_at": "...", "counts": {表名: 行数}, "backup_file": "backups/pre-import-<时间戳>.json", "reembed": "started"}`。文件缺表、含未知字段、值不是标量或写入时外键冲突都会返回 400 `invalid_export`，且当前数据保持不变。
+完整导入的校验与安全约束：`settings.values` 未知配置项、非法值（时区、回收站天数、主动提问频率、提供商类型/角色引用）、`settings.secrets` 变量名不匹配 `AI_API_KEY` / `TREERING_KEY_*` 均返回 400，且数据、设置、`.env` 都不变。完整导入恢复设置后会重建模型 bundle 并应用时区；嵌入维度或模型变化时自动重建向量表。
+
+导入响应：`{"ok": true, "scope": "data"|"full", "file_scope": "...", "settings_restored": bool, "imported_at": "...", "counts": {表名: 行数}, "backup_file": "backups/pre-import-<时间戳>.json", "reembed": "started"}`。文件缺表、含未知字段、值不是标量、未知 `scope` 或写入时外键冲突都会返回 400（`invalid_export` / `invalid_backup_scope`），且当前数据保持不变。
 
 **设置项（v2：多提供商 + 角色绑定）**
 ```json
@@ -993,8 +995,8 @@ services:
 - 备份文件同步到另一台机器或对象存储。
 - 保留最近 30 天。
 - **恢复演练**：至少一次完整恢复测试，确认备份可用。
-- **设置页「数据导出与导入」**：可导出人类可读的 JSON 快照（仅用户数据，不含模型设置/API Key/向量缓存/任务队列）；导入为整体覆盖，导入前系统会自动把当前数据备份到 `data/backups/pre-import-<时间戳>.json`，随后在单个事务里替换数据并清空向量、后台重嵌入。
-- 导出 / 导入接口：`GET /api/v1/data/export`、`POST /api/v1/data/import`（均需 Bearer token）。
+- **设置页「数据导出与导入」**：分两套。「完整备份（设置 + 数据）」可导出/导入全部设置、明文 AI 密钥与用户数据，用于整机迁移；「仅数据」只导出/导入用户记忆数据（记录、事件、实体、章节、话题、关联、追问、聊天与故事），不含模型设置/API Key/向量缓存/任务队列。两种导入都是整体覆盖：先校验，导入前自动把当前状态备份到 `data/backups/pre-import-<时间戳>.json`，随后在单个事务里替换数据并清空向量、后台重嵌入。完整备份含明文 API Key，请勿随意分享。
+- 导出 / 导入接口：`GET /api/v1/data/export?scope=data|full`、`POST /api/v1/data/import?scope=data|full`（均需 Bearer token，默认 `data`）。
 
 ### 10.4 日志与监控
 - 结构化日志（JSON），记录 API 请求、管道步骤、AI 调用耗时与错误。

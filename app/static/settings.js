@@ -56,23 +56,32 @@ function providerStatus(text, isError = false) {
   el.classList.toggle("error", Boolean(isError));
 }
 
-function dataStatus(text, isError = false) {
-  const el = $("#data-status");
+function dataStatus(scope, text, isError = false) {
+  const el = $(scope === "full" ? "#data-full-status" : "#data-status");
   if (!el) return;
   el.textContent = text || "";
   el.classList.toggle("error", Boolean(isError));
 }
 
-/* ---------- 数据导出与导入 ---------- */
+/* ---------- 数据导出与导入（完整备份 / 仅数据） ---------- */
 
-async function exportData() {
+const DATA_INPUTS = { data: "#import-file", full: "#import-full-file" };
+
+function describeCounts(counts) {
+  return (
+    `记录 ${counts.entries || 0}、事件 ${counts.events || 0}、` +
+    `实体 ${counts.entities || 0}、话题 ${counts.topics || 0}`
+  );
+}
+
+async function exportData(scope = "data") {
   if (!token()) {
     openTokenDialog();
     return;
   }
-  dataStatus("正在打包导出…");
+  dataStatus(scope, "正在打包导出…");
   try {
-    const resp = await fetch("/api/v1/data/export", {
+    const resp = await fetch(`/api/v1/data/export?scope=${scope}`, {
       headers: { Authorization: `Bearer ${token()}` },
     });
     if (resp.status === 401) {
@@ -84,23 +93,33 @@ async function exportData() {
       throw new Error((data && data.error && data.error.message) || `HTTP ${resp.status}`);
     }
     const blob = await resp.blob();
+    const disposition = resp.headers.get("Content-Disposition") || "";
+    const matched = /filename="([^"]+)"/.exec(disposition);
+    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+    const fallback = scope === "full"
+      ? `treering-full-backup-${stamp}.json`
+      : `treering-backup-${stamp}.json`;
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
     link.href = url;
-    link.download = `treering-backup-${stamp}.json`;
+    link.download = (matched && matched[1]) || fallback;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    dataStatus("已导出，请查看浏览器下载的文件。");
+    dataStatus(
+      scope,
+      scope === "full"
+        ? "已导出完整备份（含设置与 API Key 明文，请妥善保管）。"
+        : "已导出，请查看浏览器下载的文件。"
+    );
   } catch (err) {
-    dataStatus(`导出失败：${err.message}`, true);
+    dataStatus(scope, `导出失败：${err.message}`, true);
   }
 }
 
-async function importData() {
-  const input = $("#import-file");
+async function importData(scope = "data") {
+  const input = $(DATA_INPUTS[scope] || DATA_INPUTS.data);
   const file = input && input.files && input.files[0];
   if (!file) return;
   try {
@@ -114,31 +133,61 @@ async function importData() {
     if (!payload || payload.format !== "treering-export") {
       throw new Error("这不是 TreeRing 导出的备份文件");
     }
-    const tables = (payload && payload.tables) || {};
+    const fileScope = payload.scope || "data";
+    if (scope === "full" && fileScope !== "full") {
+      throw new Error(
+        "这份文件只包含数据、不含设置。请使用「仅导入数据」，或选择完整备份文件。"
+      );
+    }
+    const tables = payload.tables || {};
     const lines = Object.entries(tables).map(
       ([name, rows]) => `${name}: ${Array.isArray(rows) ? rows.length : "?"}`
     );
-    const ok = window.confirm(
-      `即将导入备份「${file.name}」。\n\n` +
+    let message;
+    if (scope === "full") {
+      const settings = payload.settings || {};
+      const values = settings.values || {};
+      const secrets = settings.secrets || {};
+      const providerCount = Array.isArray(values.providers) ? values.providers.length : 0;
+      message =
+        `即将导入完整备份「${file.name}」。\n\n` +
+        "这会覆盖当前的全部设置（含模型提供商与 API Key）和全部记忆数据；导入前会自动备份当前的设置与数据。\n\n" +
+        `设置：提供商 ${providerCount} 个，配置项 ${Object.keys(values).join("、") || "（无）"}，` +
+        `密钥 ${Object.keys(secrets).join("、") || "（无）"}\n` +
+        lines.join("\n") +
+        "\n\n确定继续吗？";
+    } else {
+      const note = fileScope === "full"
+        ? "（该文件是完整备份；本次只导入其中的记忆数据，模型设置与 API Key 保持不变。）\n\n"
+        : "";
+      message =
+        `即将导入备份「${file.name}」。\n\n` + note +
         "这会覆盖当前全部记忆数据，模型设置与 API Key 保持不变；导入前会自动备份当前数据。\n\n" +
         lines.join("\n") +
-        "\n\n确定继续吗？"
-    );
-    if (!ok) return;
+        "\n\n确定继续吗？";
+    }
+    if (!window.confirm(message)) return;
     if (!token()) {
       openTokenDialog();
       return;
     }
-    dataStatus("正在导入并校验…");
-    const data = await api("/api/v1/data/import", { method: "POST", body: text });
+    dataStatus(scope, "正在导入并校验…");
+    const data = await api(`/api/v1/data/import?scope=${scope}`, {
+      method: "POST",
+      body: text,
+    });
     const counts = (data && data.counts) || {};
+    const restored = data && data.settings_restored ? "全部设置与数据" : "记忆数据";
     dataStatus(
-      `导入完成：记录 ${counts.entries || 0}、事件 ${counts.events || 0}、` +
-        `实体 ${counts.entities || 0}、话题 ${counts.topics || 0}；` +
-        `当前数据已备份为 ${data.backup_file || "（无）"}，向量正在后台重建。`
+      scope,
+      `导入完成：已恢复${restored}（${describeCounts(counts)}）；` +
+        `当前状态已备份为 ${data.backup_file || "（无）"}，向量正在后台重建。`
     );
+    if (scope === "full") {
+      await load().catch(() => {});
+    }
   } catch (err) {
-    dataStatus(`导入失败：${err.message}`, true);
+    dataStatus(scope, `导入失败：${err.message}`, true);
   } finally {
     input.value = "";
   }
@@ -693,8 +742,11 @@ window.addEventListener("DOMContentLoaded", () => {
     testProvider(provider, $("#p-test"));
   });
   $("#token-save").addEventListener("click", saveTokenFromDialog);
-  $("#export-data").addEventListener("click", exportData);
+  $("#export-data").addEventListener("click", () => exportData("data"));
   $("#import-data").addEventListener("click", () => $("#import-file").click());
-  $("#import-file").addEventListener("change", importData);
+  $("#import-file").addEventListener("change", () => importData("data"));
+  $("#export-full").addEventListener("click", () => exportData("full"));
+  $("#import-full").addEventListener("click", () => $("#import-full-file").click());
+  $("#import-full-file").addEventListener("change", () => importData("full"));
   load();
 });

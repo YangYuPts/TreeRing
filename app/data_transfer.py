@@ -1,10 +1,13 @@
 """用户数据导入导出：完整记忆数据快照（P6 用户数据可带走）。
 
-导出范围：记录、事件、实体、关联、章节、话题、追问/聊天、故事视图等用户数据；
-不包含：模型设置（app_settings）、API Key（.env）、向量缓存、任务队列状态。
+两种范围：
+- `data`（仅数据）：记录、事件、实体、关联、章节、话题、追问/聊天、故事视图等用户数据；
+  不包含模型设置（app_settings）、API Key（.env）、向量缓存、任务队列状态。
+- `full`（设置 + 数据）：在 `data` 之上附带 `settings`（app_settings 原样 + AI 密钥）；
+  密钥按用户选择写进备份文件（明文），导入时一并恢复到库与 `.env`。
 
-导入为「整体覆盖」：先校验整份文件，再在一个事务里替换全部用户数据；
-替换前把当前数据自动备份到数据库同目录的 backups/ 下。
+导入为「整体覆盖」：先校验整份文件，再在一个事务里替换对应数据；
+替换前把当前数据（full 时含设置与密钥）自动备份到数据库同目录的 backups/ 下。
 """
 
 from __future__ import annotations
@@ -21,10 +24,12 @@ from app.timeutil import now_iso
 
 if TYPE_CHECKING:
     from app.config import Settings
+    from app.settings_store import ConfigStore
     from models.db import Database
 
 EXPORT_FORMAT = "treering-export"
 EXPORT_VERSION = 1
+EXPORT_SCOPES = ("data", "full")
 
 # 顺序：父表在前、子表在后（同时用于删除时的逆序）。
 EXPORT_TABLES: tuple[str, ...] = (
@@ -56,8 +61,12 @@ def _columns(conn: sqlite3.Connection, table: str) -> list[str]:
     return [row["name"] for row in rows]
 
 
-def build_export(db: Database) -> dict[str, Any]:
-    """只读快照：同一读事务内导出全部用户数据表。"""
+def build_export(db: Database, store: ConfigStore | None = None) -> dict[str, Any]:
+    """只读快照：同一读事务内导出全部用户数据表。
+
+    传入 `store` 时额外附带全部应用设置与 AI 密钥（`scope = "full"`）；
+    不传则只导出数据（`scope = "data"`）。
+    """
     tables: dict[str, list[dict[str, Any]]] = {}
     with db.read() as conn:
         conn.execute("BEGIN")
@@ -69,13 +78,17 @@ def build_export(db: Database) -> dict[str, Any]:
                 tables[table] = [dict(row) for row in rows]
         finally:
             conn.rollback()
-    return {
+    payload: dict[str, Any] = {
         "format": EXPORT_FORMAT,
         "version": EXPORT_VERSION,
+        "scope": "full" if store is not None else "data",
         "exported_at": now_iso(),
         "app_version": __version__,
         "tables": tables,
     }
+    if store is not None:
+        payload["settings"] = store.export_settings()
+    return payload
 
 
 def validate_export(db: Database, payload: Any) -> dict[str, list[dict[str, Any]]]:
@@ -147,9 +160,15 @@ def _order_self_ref(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def replace_tables(
-    db: Database, tables: dict[str, list[dict[str, Any]]]
+    db: Database,
+    tables: dict[str, list[dict[str, Any]]],
+    settings_values: dict[str, Any] | None = None,
 ) -> dict[str, int]:
-    """单写事务内整体替换用户数据（设置、迁移记录与向量元数据保持不动）。"""
+    """单写事务内整体替换用户数据。
+
+    传入 `settings_values` 时同时整体替换 app_settings（完整备份导入）；
+    否则设置、迁移记录与向量元数据保持不动。
+    """
     counts: dict[str, int] = {}
     with db.write(immediate=True) as conn:
         for table in DELETE_ORDER:
@@ -178,16 +197,29 @@ def replace_tables(
                     [row[col] for col in cols],
                 )
             counts[table] = len(rows)
+        if settings_values is not None:
+            conn.execute("DELETE FROM app_settings")
+            now = now_iso()
+            for key, value in settings_values.items():
+                conn.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (key, json.dumps(value, ensure_ascii=False), now),
+                )
     return counts
 
 
-def write_backup(db: Database, settings: Settings) -> tuple[str, str]:
-    """导入前把当前数据写到数据库同目录的 backups/，返回 (相对路径, 绝对路径)。"""
+def write_backup(
+    db: Database, settings: Settings, store: ConfigStore | None = None
+) -> tuple[str, str]:
+    """导入前把当前状态写到数据库同目录的 backups/，返回 (相对路径, 绝对路径)。
+
+    传入 `store` 时备份为完整备份（含设置与密钥），与即将进行的完整导入对应。
+    """
     backup_dir = Path(settings.db_path).parent / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     path = backup_dir / f"pre-import-{stamp}.json"
-    payload = build_export(db)
+    payload = build_export(db, store)
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )

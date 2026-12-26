@@ -179,7 +179,8 @@
 
 | 编号 | 决定 | 理由 |
 |---|---|---|
-| D076 | 用户数据导出为 JSON 快照（`format: treering-export`，`version: 1`），只含用户数据表（entries、entities、events、chapters、event_chapters、event_entries、event_entities、event_revisions、timeline_links、topics、topic_events、topic_probes、followup_sessions、chat_messages、story_views）；不含 `app_settings`、API Key（`.env`）、向量缓存与 pipeline 任务。导入为**整体覆盖**：先校验整份文件（缺表 / 未知字段 / 非标量 → 400 且不改数据），停 worker，自动备份当前数据到 `data/backups/pre-import-<时间戳>.json`，单事务替换并清空向量与任务队列，重启 worker 后由后台任务重嵌入；模型设置与 API Key 保持原样 | P6 用户数据可带走；导入失败不能破坏现有数据；向量是可丢弃缓存（P7）；入口放在设置页，不引入新的运维依赖 |
+| D076 | ~~用户数据导出为 JSON 快照（`format: treering-export`，`version: 1`），只含用户数据表……不含 `app_settings`、API Key（`.env`）、向量缓存与 pipeline 任务；导入为整体覆盖……模型设置与 API Key 保持原样~~（已被 D077 细化：仍保留「仅数据」范围作为默认） | P6 用户数据可带走；导入失败不能破坏现有数据；向量是可丢弃缓存（P7）；入口放在设置页，不引入新的运维依赖 |
+| D077 | 数据备份/恢复分两个范围，用 `scope=data\|full` 区分（默认 `data`）：「仅数据」只含用户数据表（entries、entities、events、chapters、event_chapters、event_entries、event_entities、event_revisions、timeline_links、topics、topic_events、topic_probes、followup_sessions、chat_messages、story_views），导入只替换数据、设置与密钥保持不变（允许导入完整备份，只取数据）；「完整备份」额外带 `settings: {values, secrets}`（值取 `app_settings` 的全部已知配置项，密钥取 `.env` 的 `TREERING_KEY_*` 与 `AI_API_KEY` 明文），导入必须用完整备份，并同时恢复设置与密钥。完整导入校验：未知配置项、非法值、secrets 变量名不匹配 `AI_API_KEY`/`TREERING_KEY_*`、角色缺失或提供商类型未知 → 400 且不改数据/设置/`.env`；校验通过后先停 worker、备份当前状态（完整导入备份含设置与密钥）、单事务替换数据（完整时同事务替换 `app_settings`）、再写密钥并重建 AI bundle、应用时区、必要时重建向量表，后台重嵌入。 | 用户需要「整机迁移」与「只迁移记忆」两种用途；密钥必须可随完整备份恢复，但仅数据导出绝不能泄露密钥；写入其他 `.env` 变量会扩大攻击面，所以只允许 AI 密钥变量；完整导入也要先整体校验，避免恢复一半 |
 
 ## 附：本文件维护清单
 

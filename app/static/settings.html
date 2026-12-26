@@ -106,14 +106,30 @@
 
     <section class="card" id="data-card">
       <h2>数据导出与导入</h2>
-      <p class="hint">导出会把全部记忆数据保存成一个 JSON 文件：记录、事件、实体、章节、话题、关联、追问、聊天与故事。不包含模型设置、API Key 和向量缓存（导入后向量会自动重建）。</p>
-      <p class="hint">导入会<strong>覆盖当前全部记忆数据</strong>，模型设置与 API Key 保持不变；导入前会自动把当前数据备份到服务器的 <code>data/backups/</code> 目录。</p>
-      <div class="data-actions">
-        <button id="export-data" type="button">导出全部数据</button>
-        <button id="import-data" type="button">导入备份文件…</button>
-        <input id="import-file" type="file" accept=".json,application/json" hidden>
+
+      <div class="data-section" id="data-full-section">
+        <h3>完整备份（设置 + 数据）</h3>
+        <p class="hint">包含全部记忆数据，以及模型提供商、角色、界面偏好、回收站、主动提问等全部设置和 API Key。<strong>API Key 会以明文保存在备份文件里，请妥善保管。</strong></p>
+        <p class="hint">导入会<strong>同时覆盖当前的全部设置与记忆数据</strong>；导入前会自动把当前完整状态（设置 + 数据）备份到服务器的 <code>data/backups/</code> 目录。</p>
+        <div class="data-actions">
+          <button id="export-full" type="button">导出完整备份</button>
+          <button id="import-full" type="button">导入完整备份…</button>
+          <input id="import-full-file" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p id="data-full-status" class="status" role="status"></p>
       </div>
-      <p id="data-status" class="status" role="status"></p>
+
+      <div class="data-section" id="data-only-section">
+        <h3>仅数据</h3>
+        <p class="hint">只包含记忆数据：记录、事件、实体、章节、话题、关联、追问、聊天与故事。不包含模型设置、API Key 和向量缓存（导入后向量会自动重建）。</p>
+        <p class="hint">导入会<strong>覆盖当前全部记忆数据</strong>，模型设置与 API Key 保持不变；导入前会自动把当前数据备份到服务器的 <code>data/backups/</code> 目录。</p>
+        <div class="data-actions">
+          <button id="export-data" type="button">仅导出数据</button>
+          <button id="import-data" type="button">仅导入数据…</button>
+          <input id="import-file" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p id="data-status" class="status" role="status"></p>
+      </div>
     </section>
 
     <div class="actions">

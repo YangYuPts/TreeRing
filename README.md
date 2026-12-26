@@ -109,17 +109,20 @@ uv run uvicorn app.main:app --port 8000 --reload
 
 ### 数据备份与迁移
 
-设置页最下方有「数据导出与导入」：
+设置页最下方有「数据导出与导入」，分两套：
 
-- **导出全部数据**：下载一个 JSON 文件（记录、事件、实体、章节、话题、关联、追问、聊天与故事），方便自己留存或迁移；不包含模型设置、API Key 和向量缓存。
-- **导入备份文件**：会**覆盖当前全部记忆数据**，模型设置与 API Key 保持不变；导入前系统会自动把当前数据备份到服务器的 `data/backups/pre-import-<时间戳>.json`，导入后向量在后台自动重建。
-- 也可以直接调 API：
-  ```bash
-  curl -H "Authorization: Bearer $AUTH_TOKEN" -o treering-backup.json \
-    http://127.0.0.1:8000/api/v1/data/export
-  curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
-    --data-binary @treering-backup.json http://127.0.0.1:8000/api/v1/data/import
-  ```
+- **完整备份（设置 + 数据）**：一个 JSON 文件同时包含全部模型/角色/界面设置、明文 AI 密钥和全部记忆数据，用于整机迁移或换服务器。**文件里有明文 API Key，请妥善保管**。导入时设置、密钥与数据一起恢复；导入前系统会自动把当前完整状态备份到服务器的 `data/backups/pre-import-<时间戳>.json`，然后事务替换并清空向量、后台自动重建。
+- **仅数据**：只导出/导入记忆数据（记录、事件、实体、章节、话题、关联、追问、聊天与故事），不含模型设置、API Key 和向量缓存。导入只覆盖数据，当前设置与 Key 保持不变（可以导入完整备份，此时只恢复其中的数据）；导入前同样会自动备份当前数据，导入后向量在后台自动重建。
+
+也可以直接调 API（`scope` 默认 `data`，完整备份传 `full`）：
+
+```bash
+curl -H "Authorization: Bearer $AUTH_TOKEN" -o treering-backup.json \
+  "http://127.0.0.1:8000/api/v1/data/export?scope=data"
+curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
+  --data-binary @treering-backup.json \
+  "http://127.0.0.1:8000/api/v1/data/import?scope=data"
+```
 
 ### 检索
 

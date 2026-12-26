@@ -751,3 +751,12 @@ button.chip.entity-chip:hover {
   gap: 10px;
   margin: 10px 0 6px;
 }
+.data-section + .data-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.data-section h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
