@@ -86,6 +86,7 @@ function syncExportPasswordFields() {
     if (noEncrypt) input.value = "";
   }
   $("#export-encrypt-hint").hidden = noEncrypt;
+  $("#export-no-encrypt-warning").hidden = !noEncrypt;
 }
 
 function openExportDialog(scope = "data") {
