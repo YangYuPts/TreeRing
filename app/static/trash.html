@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TreeRing · 回收站</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/common.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -13,15 +14,26 @@
       <h1>回收站</h1>
       <span class="tagline">删除的经历先放这里，到期自动清理</span>
     </div>
-    <div class="auth">
-      <input id="token" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
-      <button id="save-token" type="button">保存</button>
-      <span id="auth-state" class="hint"></span>
-      <a class="back-link" href="/">← 回时间线</a>
-    </div>
+    <nav class="nav" aria-label="导航">
+      <a href="/" title="聊天"><span data-icon="chat"></span>聊天</a>
+      <a href="/timeline" title="时间线"><span data-icon="book"></span>时间线</a>
+      <a href="/topics" title="话题"><span data-icon="tag"></span>话题</a>
+      <a href="/settings" title="设置"><span data-icon="settings"></span>设置</a>
+      <a href="/trash" class="active" title="回收站"><span data-icon="trash"></span>回收站</a>
+      <button type="button" class="ghost icon-btn" data-token-open title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
+      <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
+    </nav>
   </header>
 
   <main class="trash-main">
+    <details class="token-box">
+      <summary>认证令牌</summary>
+      <div class="token-row">
+        <input id="token" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
+        <button id="save-token" type="button">保存</button>
+        <span id="auth-state" class="hint"></span>
+      </div>
+    </details>
     <section class="card">
       <h2>保留设置</h2>
       <p class="hint">

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>设置 · TreeRing</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/common.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -13,17 +14,31 @@
       <h1>设置</h1>
       <span class="tagline">模型与管道</span>
     </div>
-    <div class="auth">
-      <a class="back-link" href="/">← 返回聊天</a>
-    </div>
+    <nav class="nav" aria-label="导航">
+      <a href="/" title="聊天"><span data-icon="chat"></span>聊天</a>
+      <a href="/timeline" title="时间线"><span data-icon="book"></span>时间线</a>
+      <a href="/topics" title="话题"><span data-icon="tag"></span>话题</a>
+      <a href="/settings" class="active" title="设置"><span data-icon="settings"></span>设置</a>
+      <button type="button" class="ghost icon-btn" data-token-open title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
+      <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
+    </nav>
   </header>
 
   <main class="settings-main">
     <p id="need-token" class="notice" hidden>
-      还没有保存 AUTH_TOKEN。请先回聊天页填入 token，再回到这里。
+      还没有保存访问令牌。请点顶部钥匙按钮填入令牌，再回到这里。
     </p>
 
-    <section class="card">
+    <nav class="settings-toc" aria-label="设置分区">
+      <a href="#sec-models">模型</a>
+      <a href="#sec-roles">角色绑定</a>
+      <a href="#sec-proactive">主动提问</a>
+      <a href="#sec-interface">界面与数据</a>
+      <a href="#sec-appearance">外观</a>
+      <a href="#sec-data">备份</a>
+    </nav>
+
+    <section class="card" id="sec-models">
       <div class="card-head">
         <div>
           <h2>对话模型</h2>
@@ -45,7 +60,7 @@
       <div id="embedding-provider-list" class="provider-list"></div>
     </section>
 
-    <section class="card">
+    <section class="card" id="sec-roles">
       <h2>角色绑定</h2>
       <p class="hint">主对话失败会自动尝试备用对话（按勾选顺序）。嵌入模型决定语义检索与向量维度。</p>
       <div class="roles-grid">
@@ -62,7 +77,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="sec-proactive">
       <h2>主动提问</h2>
       <div class="roles-grid">
         <label class="field">触发策略
@@ -79,7 +94,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="sec-interface">
       <h2>界面与数据</h2>
       <label class="check-row">
         <input id="confirm-delete-pref" type="checkbox">
@@ -104,7 +119,17 @@
       <p class="hint">0 表示不自动清理；彻底删除始终需要确认。时间线条目按此时区显示年份与「时间待定」。</p>
     </section>
 
-    <section class="card" id="data-card">
+    <section class="card" id="sec-appearance">
+      <h2>外观</h2>
+      <p class="hint">只影响当前浏览器。选「跟随系统」时会随系统深浅色自动切换。</p>
+      <div class="theme-options" role="radiogroup" aria-label="外观主题">
+        <label class="theme-option"><input type="radio" name="theme-pref" value="auto"> 跟随系统</label>
+        <label class="theme-option"><input type="radio" name="theme-pref" value="light"> 浅色</label>
+        <label class="theme-option"><input type="radio" name="theme-pref" value="dark"> 深色</label>
+      </div>
+    </section>
+
+    <section class="card" id="data-card" data-section="data">
       <h2>数据导出与导入</h2>
 
       <div class="data-section" id="data-full-section">
@@ -113,7 +138,7 @@
         <p class="hint">导入会<strong>同时覆盖当前的全部设置与记忆数据</strong>；加密备份需要输入导出时的密码。备份未含 API Key 时，当前环境的 API Key 保持不变。导入前会自动把当前完整状态（设置 + 数据）备份到服务器的 <code>data/backups/</code> 目录。</p>
         <div class="data-actions">
           <button id="export-full" type="button">导出完整备份</button>
-          <button id="import-full" type="button">导入完整备份…</button>
+          <button id="import-full" type="button" class="ghost danger">导入完整备份…</button>
           <input id="import-full-file" type="file" accept=".json,application/json" hidden>
         </div>
         <p id="data-full-status" class="status" role="status"></p>
@@ -125,14 +150,15 @@
         <p class="hint">导入会<strong>覆盖当前全部记忆数据</strong>，模型设置与 API Key 保持不变；导入前会自动把当前数据备份到服务器的 <code>data/backups/</code> 目录。</p>
         <div class="data-actions">
           <button id="export-data" type="button">仅导出数据</button>
-          <button id="import-data" type="button">仅导入数据…</button>
+          <button id="import-data" type="button" class="ghost danger">仅导入数据…</button>
           <input id="import-file" type="file" accept=".json,application/json" hidden>
         </div>
         <p id="data-status" class="status" role="status"></p>
       </div>
     </section>
 
-    <div class="actions">
+    <div class="actions save-bar" id="save-bar">
+      <span id="dirty-note" class="dirty-note" role="status" hidden>有未保存的更改</span>
       <button id="save" type="button" class="primary">保存设置</button>
       <button id="test-chat" type="button">测试主对话</button>
       <button id="test-embed" type="button">测试嵌入</button>
@@ -175,24 +201,29 @@
         <label class="field" id="p-dim-field" hidden>向量维度
           <input id="p-dim" type="number" min="8" max="16384" placeholder="1024">
         </label>
-        <label class="field">温度
-          <input id="p-temp" type="number" step="0.1" min="0" max="2" placeholder="默认">
-        </label>
-        <label class="field">最大输出 token
-          <input id="p-max" type="number" min="1" placeholder="默认">
-        </label>
-        <label class="field">top_p
-          <input id="p-topp" type="number" step="0.05" min="0" max="2" placeholder="默认">
-        </label>
-        <label class="field">超时（秒）
-          <input id="p-timeout" type="number" min="1" placeholder="默认">
-        </label>
-        <label class="field span-2">自定义请求体（JSON，可选，原样合并进请求）
-          <textarea id="p-extra" rows="3" placeholder='{"chat_template_kwargs": {"enable_thinking": false}}'></textarea>
-        </label>
-        <label class="field span-2">备注
-          <input id="p-note" type="text" placeholder="可选">
-        </label>
+        <details class="advanced span-2">
+          <summary>高级参数（可选）</summary>
+          <div class="form-grid">
+            <label class="field">温度
+              <input id="p-temp" type="number" step="0.1" min="0" max="2" placeholder="默认">
+            </label>
+            <label class="field">最大输出 token
+              <input id="p-max" type="number" min="1" placeholder="默认">
+            </label>
+            <label class="field">top_p
+              <input id="p-topp" type="number" step="0.05" min="0" max="2" placeholder="默认">
+            </label>
+            <label class="field">超时（秒）
+              <input id="p-timeout" type="number" min="1" placeholder="默认">
+            </label>
+            <label class="field span-2">自定义请求体（JSON，可选，原样合并进请求）
+              <textarea id="p-extra" rows="3" placeholder='{"chat_template_kwargs": {"enable_thinking": false}}'></textarea>
+            </label>
+            <label class="field span-2">备注
+              <input id="p-note" type="text" placeholder="可选">
+            </label>
+          </div>
+        </details>
         <label class="check-row span-2">
           <input id="p-enabled" type="checkbox" checked>
           启用

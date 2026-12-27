@@ -141,7 +141,7 @@ async function openEvent(eventId) {
 
 async function main() {
   if (!token()) {
-    setState("先到时间线页设置 AUTH_TOKEN（右上角 🔑）。");
+    setState("先设置访问令牌（点顶部钥匙按钮）。");
     return;
   }
   try {

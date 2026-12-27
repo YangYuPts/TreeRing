@@ -349,7 +349,7 @@ function renderTimeline() {
 
 async function loadTimeline(reset = false) {
   if (!token()) {
-    setStatus("先设置 AUTH_TOKEN（右上角 🔑）");
+    setStatus("先设置访问令牌（点顶部钥匙按钮）");
     openTokenDialog();
     return;
   }
@@ -362,6 +362,7 @@ async function loadTimeline(reset = false) {
     state.hasMore = true;
     state.total = 0;
     $("items").textContent = "";
+    renderTimelineSkeleton();
   }
   try {
     const params = new URLSearchParams({ limit: "40" });
@@ -391,10 +392,38 @@ async function loadTimeline(reset = false) {
     renderFilterBar();
     setStatus("");
   } catch (error) {
+    if (!state.items.length) {
+      $("items").textContent = "";
+      $("empty").hidden = false;
+      $("empty").textContent = "时间线加载失败，请稍后重试。";
+    }
     setStatus(error.message, true);
   } finally {
     state.loading = false;
   }
+}
+
+function renderTimelineSkeleton() {
+  const list = $("items");
+  list.textContent = "";
+  $("empty").hidden = true;
+  const marker = document.createElement("li");
+  marker.className = "year-marker";
+  marker.innerHTML = '<span class="skeleton sk-chip"></span>';
+  list.appendChild(marker);
+  for (let index = 0; index < 4; index += 1) {
+    const li = document.createElement("li");
+    li.className = "item skeleton-row";
+    li.innerHTML =
+      '<span class="dot"></span>' +
+      '<div class="when"><span class="skeleton sk-line w60"></span></div>' +
+      '<div class="item-main">' +
+      '<div class="skeleton sk-line w70"></div>' +
+      '<div class="skeleton sk-line w90"></div>' +
+      "</div>";
+    list.appendChild(li);
+  }
+  $("sentinel").hidden = true;
 }
 
 function setupInfiniteScroll() {
@@ -442,12 +471,30 @@ function renderChapters() {
       <span class="chapter-name">${escapeHtml(chapter.name)}</span>
       <span class="chapter-meta">${escapeHtml(chapterRange(chapter))} · ${chapter.event_count} 件</span>
       <span class="chapter-preview">${escapeHtml(chapter.preview || chapter.summary || "还没有故事，先记几件事。")}</span>
+      <span class="chapter-go">翻开这一章 <span data-icon="chevron"></span></span>
     `;
+    if (window.TR) TR.hydrateIcons(card);
+    grid.appendChild(card);
+  }
+}
+
+function renderChaptersSkeleton() {
+  const grid = $("chapter-grid");
+  grid.textContent = "";
+  for (let index = 0; index < 3; index += 1) {
+    const card = document.createElement("div");
+    card.className = "chapter-card skeleton-card";
+    card.innerHTML =
+      '<span class="skeleton sk-chip"></span>' +
+      '<span class="skeleton sk-line w50"></span>' +
+      '<span class="skeleton sk-line w70"></span>' +
+      '<span class="skeleton sk-line w90"></span>';
     grid.appendChild(card);
   }
 }
 
 async function loadChapters() {
+  if (!state.chapters.length) renderChaptersSkeleton();
   try {
     const data = await api("/api/v1/chapters");
     state.chapters = data.chapters || [];
@@ -455,7 +502,10 @@ async function loadChapters() {
     renderChapters();
     renderFilterBar();
   } catch (error) {
-    // 章节是增强视图：失败不打断时间线
+    if (!state.chapters.length) {
+      $("chapter-grid").textContent = "";
+      $("chapters-empty").hidden = false;
+    }
   }
 }
 
@@ -548,10 +598,28 @@ function renderDrawer(event) {
 
 /* ---------- 编辑器 ---------- */
 
+function toLocalInput(iso) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value) => String(value).padStart(2, "0");
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  );
+}
+
+function fromLocalInput(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toISOString();
+}
+
 function openEditor(event) {
   editing = event;
   $("edit-title").value = event.title || "";
-  $("edit-start").value = event.start_time || "";
+  $("edit-start").value = toLocalInput(event.start_time);
   $("edit-precision").value = event.time_precision || "unknown";
   $("edit-meta").textContent =
     `来源 ${(event.entries || []).length} 条记录 · 修正历史 ${(event.revisions || []).length} 条 · ` +
@@ -562,7 +630,7 @@ function openEditor(event) {
 async function saveEdit() {
   if (!editing) return;
   const payload = { title: $("edit-title").value.trim() || editing.title };
-  const start = $("edit-start").value.trim();
+  const start = fromLocalInput($("edit-start").value);
   if (start) payload.start_time = start;
   payload.time_precision = $("edit-precision").value;
   try {
@@ -750,9 +818,28 @@ async function skipFollowup() {
 
 /* ---------- 搜索 ---------- */
 
+function highlightText(text, query) {
+  const source = String(text || "");
+  const terms = String(query || "")
+    .split(/\s+/)
+    .map((term) => term.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  if (!terms.length) return escapeHtml(source);
+  const pattern = new RegExp(
+    `(${terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
+    "gi",
+  );
+  return source
+    .split(pattern)
+    .map((part, index) => (index % 2 === 1 ? `<mark class="hl">${escapeHtml(part)}</mark>` : escapeHtml(part)))
+    .join("");
+}
+
 function renderSearch(items) {
   const list = $("search-results");
   list.textContent = "";
+  const query = state.lastQuery || "";
   for (const item of items) {
     const li = document.createElement("li");
     li.className = "item search-item";
@@ -762,10 +849,13 @@ function renderSearch(items) {
     const main = document.createElement("div");
     const title = document.createElement("div");
     title.className = "title";
-    title.textContent = item.kind === "event" ? item.title : item.content;
+    const label = item.kind === "event" ? "事件" : "原文";
+    const text = item.kind === "event" ? item.title : item.content;
+    title.innerHTML = highlightText(text, query);
     const meta = document.createElement("div");
     meta.className = "summary";
-    meta.textContent = `[${item.kind}] 距离 ${typeof item.distance === "number" ? item.distance.toFixed(3) : ""}`;
+    const distance = typeof item.distance === "number" ? ` · 距离 ${item.distance.toFixed(3)}` : "";
+    meta.textContent = `${label} · 语义匹配${distance}`;
     main.appendChild(title);
     main.appendChild(meta);
     li.appendChild(when);
@@ -779,6 +869,7 @@ function renderSearch(items) {
 async function runSearch() {
   const query = $("search-input").value.trim();
   if (!query) return;
+  state.lastQuery = query;
   $("search-state").textContent = "搜索中…";
   try {
     const data = await api("/api/v1/search/semantic", {

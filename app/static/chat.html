@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TreeRing · 记录伙伴</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/common.js"></script>
 </head>
 <body class="chat-body">
   <header class="topbar">
@@ -13,10 +14,14 @@
       <h1>TreeRing</h1>
       <span class="tagline">像朋友一样，聊聊你的人生</span>
     </div>
-    <div class="auth">
-      <a class="back-link" href="/timeline" title="时间线">时间线</a>
-      <a class="back-link" href="/settings" title="模型设置">⚙ 设置</a>
-    </div>
+    <nav class="nav" aria-label="导航">
+      <a href="/" class="active" title="聊天"><span data-icon="chat"></span>聊天</a>
+      <a href="/timeline" title="时间线"><span data-icon="book"></span>时间线</a>
+      <a href="/topics" title="话题"><span data-icon="tag"></span>话题</a>
+      <a href="/settings" title="设置"><span data-icon="settings"></span>设置</a>
+      <button type="button" class="ghost icon-btn" data-token-open title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
+      <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
+    </nav>
   </header>
 
   <main class="chat-main">

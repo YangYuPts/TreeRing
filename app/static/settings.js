@@ -366,9 +366,28 @@ async function load() {
     renderProviders();
     renderRoles();
     fillSettings(cfg);
+    clearDirty();
+    initThemeRadios();
   } catch (err) {
     status(`加载失败：${err.message}`, true);
   }
+}
+
+function initThemeRadios() {
+  const current = window.TR ? TR.theme.get() : "auto";
+  for (const radio of document.querySelectorAll('input[name="theme-pref"]')) {
+    radio.checked = radio.value === current;
+  }
+}
+
+function markDirty() {
+  const note = $("#dirty-note");
+  if (note) note.hidden = false;
+}
+
+function clearDirty() {
+  const note = $("#dirty-note");
+  if (note) note.hidden = true;
 }
 
 function renderModels() {
@@ -800,6 +819,7 @@ async function patch(payload) {
   renderProviders();
   renderRoles();
   fillSettings(cfg);
+  clearDirty();
   return cfg;
 }
 
@@ -913,5 +933,17 @@ window.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     confirmImportPassword();
   });
+  for (const radio of document.querySelectorAll('input[name="theme-pref"]')) {
+    radio.addEventListener("change", () => {
+      if (radio.checked && window.TR) TR.theme.set(radio.value);
+    });
+  }
+  for (const control of document.querySelectorAll(
+    "#sec-roles input, #sec-roles select, #sec-proactive input, #sec-proactive select, #sec-interface input",
+  )) {
+    control.addEventListener("change", markDirty);
+    if (control.type === "number" || control.type === "text") control.addEventListener("input", markDirty);
+  }
+  initThemeRadios();
   load();
 });

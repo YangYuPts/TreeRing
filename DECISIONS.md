@@ -184,10 +184,20 @@
 | D078 | 导出备份支持用户自设密码（至少 6 位，可留空）：`POST /api/v1/data/export` 接收 `{"scope", "password"}`；有密码时整份明文备份（完整备份此时才含 `settings.secrets`）经 AES-256-GCM 加密（PBKDF2-SHA256、60 万次迭代、16 字节随机盐、12 字节 nonce、AAD 绑定 `format/version/kdf/iterations/cipher/salt`），输出 `treering-export-encrypted` 信封（`format`/`version`/`exported_at`/`kdf`/`iterations`/`cipher`/`salt`/`nonce`/`ciphertext`）；无密码时等同 GET，不加密且不保存 API Key。`GET /data/export` 与不带密码的 POST 导出永远不含 `settings.secrets`。导入时识别信封：请求体为 `{"backup": 信封, "password": "..."}`（或把 password 放顶层不含 tables 的包装里）；缺失/错误密码、GCM 校验失败返回 400 `invalid_backup_password`（数据不动），解密后的明文走原有校验与流程。完整导入时若备份没有密钥（未加密完整备份），保留当前环境 API Key 并在响应里 `secrets_restored=false`。前端：导出弹窗输入两次密码（一致性/长度校验），导入加密文件时弹密码框再确认覆盖；只有加密完整备份的提示里说明包含 API Key。依赖新增 `cryptography>=43`。 | 用户要求「导出备份增加密码加密，同时提供不加密选项，不加密不保存 API Key」：明文备份文件里放 API Key 风险大，把密钥绑定到「整份加密」而不是「完整备份范围」；密文整体认证防篡改；不加密/仅数据导出不含密钥，导入 incomplete 完整备份不覆盖现有 Key，避免误清空 Key |
 | D079 | 导出弹窗（`app/static/settings.html` + `settings.js`）把「不加密导出」做成独立复选框：默认不勾选=加密，必须输入两次至少 6 位密码；勾选后隐藏并禁用两个密码框、清空密码，以 `password: null` 调 `POST /data/export`，导出明文且不含 API Key。导入密码防暴力：新增 `app/attempt_limit.py` 的 `ImportPasswordLimiter(max_attempts=5, cooldown_seconds=900, clock=time.monotonic)`（线程安全，进程内内存计数，按客户端 IP）；加密导入失败（`BackupPasswordError`）计一次失败，成功解密或冷却结束清零；第 5 次失败起锁定 15 分钟，返回 429 `too_many_attempts` 且 `Retry-After` 头（秒），锁定期间不尝试解密、正确密码也拒绝；未达上限时 400 `invalid_backup_password` 消息附「还可再试 N 次」。`api_error` 增加可选 `headers`。前端导入加密文件失败时保留密码弹窗并提示错误（不重新选文件），成功后关闭。 | 用户要求「在输入密码的界面单独设置一个不加密的选项，同时导入时如果输入密码错误次数太多，应该有相应的措施」：明文选项显式可见避免误解；导入接口无需登录以外的凭据即可被外部请求，需限制在线猜密码；用固定冷却窗口而非递增延迟，行为可预测且实现简单；进程内计数对单用户自托管足够，重启即清零 |
 
+## 十、界面整体打磨（2026-12-27）
+
+| 编号 | 决定 | 理由 |
+|---|---|---|
+| D080 | 新增 `app/static/common.js` 作为所有静态页共享的前端公共层：统一访问令牌读写（`treering.token`）、`TR.api` 封装（自动带 Bearer、401 触发令牌弹窗）、`TR.toast`、线性 SVG 图标（`TR.icon`/`TR.hydrateIcons`）、主题（`treering.theme` = auto/light/dark，落到 `<html data-theme>`，auto 跟随 `prefers-color-scheme`）以及共享顶栏（聊天/时间线/话题/设置 + 外观切换 + 钥匙按钮）和令牌弹窗。所有页面（聊天、时间线、话题、设置、回收站、章节）统一使用 `<header id="app-header">`，移除页面内手写旧顶栏与独立「返回聊天/回时间线」链接，不引入任何 CDN/外部字体/构建工具。 | 之前各页各自实现标题栏、令牌和图标（emoji），入口互相跳转不一致、回收站缺令牌入口；共享一层后改一处全站生效，仍是「零构建」静态壳 |
+| D081 | 聊天页打磨：无消息时显示欢迎语与 3 条可点击示例；历史与实时消息按本地日期插入「今天/昨天/日期」分隔；AI 回复改用三点动画而不是「…」；发送按钮显示 spinner 并禁用；发送失败在消息流内保留「重试」按钮（复用同一条用户消息文本，不重复插入气泡；不生成 entry 的失败重试不会产生重复记录，超时但后端已落库的极端情况可能重复一次，可接受）；气泡悬停/聚焦显示复制按钮；消息区滚动离底后右下角出现「回到底部」。 | 聊天是主入口，要像聊天软件：有引导、有反馈、失败可恢复、长对话能快速回到底部 |
+| D082 | 时间线与纪念册打磨：加载时显示骨架屏（首屏骨架 + 章节卡片骨架）而不是空白；章节卡片增加「翻开这一章 ›」入口；搜索词在结果标题中 `<mark>` 高亮并标注「事件/原文 · 语义匹配 · 距离」；编辑弹窗的开始时间改为本机 `datetime-local`（`toLocalInput`/`fromLocalInput` 转 ISO），时间精度选项改中文（精确时刻/具体某天/某月/某年/一段时间/不确定）；≤640px 时详情抽屉全屏、章节单列。 | 消除白屏闪烁，日期编辑不用手写 ISO 字符串，移动端可正常使用 |
+| D083 | 设置页打磨：顶部新增粘性分区导航（模型/角色绑定/主动提问/界面与数据/外观/备份）；新增「外观」卡片（跟随系统/浅色/深色，与顶栏按钮共用 `TR.theme`）；底部操作条改为粘性 `.save-bar` 并显示「有未保存的更改」提示（角色/主动提问/界面控件变更时出现，保存或重新加载后消失）；提供商弹窗的温度/最大 token/top_p/超时/自定义请求体/备注收进折叠的「高级参数（可选）」；数据导入按钮加 `ghost danger` 样式，数据块卡片化。 | 设置项变多后需要目录与「是否已保存」反馈；常用项保持简单，高级项默认收起 |
+| D084 | 本次只改 `app/static/*` 与文档，不改后端接口与迁移。验证：`node --check` 全部静态 JS 通过；`uv run ruff check app tests scripts integrations` 通过；`uv run pytest -q` 124 passed。真实浏览器截图自查未能在沙箱内完成（无头 Edge 的 IPC 被沙箱拒绝），改为临时 Fake AI 服务 + API 播种数据核对接口与静态页内容。 | 纯前端改动保持后端零回归风险 |
+
 ## 附：本文件维护清单
 
 - [ ] 每次架构变更 → 追加一行，并回改 `PROJECT.md` 对应章节
 - [ ] 决策被推翻 → 旧行加删除线 + 指向新编号，不删除历史
 - [ ] 新对话开场 → Harness 先读 `PROJECT.md` + 本文件（PROJECT.md §12.4 要求）
 
-*最后更新：2026-12-26**
+*最后更新：2026-12-27**
