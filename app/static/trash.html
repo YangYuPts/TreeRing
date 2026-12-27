@@ -14,12 +14,12 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/common.js"></script>
 </head>
-<body>
+<body class="book-body">
   <header class="topbar">
     <div class="brand">
       <span class="ring" aria-hidden="true"></span>
-      <h1>回收站</h1>
-      <span class="tagline">删除的经历先放这里，到期自动清理</span>
+      <h1>TreeRing</h1>
+      <span class="tagline">人生纪念册 · 本地优先</span>
     </div>
     <nav class="nav" aria-label="导航">
       <a href="/" title="聊天"><span data-icon="chat"></span>聊天</a>
@@ -27,42 +27,40 @@
       <a href="/topics" title="话题"><span data-icon="tag"></span>话题</a>
       <a href="/settings" title="设置"><span data-icon="settings"></span>设置</a>
       <a href="/trash" class="active" title="回收站"><span data-icon="trash"></span>回收站</a>
-      <button type="button" class="ghost icon-btn" data-token-open title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
       <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
     </nav>
   </header>
 
-  <main class="trash-main">
-    <details class="token-box">
-      <summary>认证令牌</summary>
-      <div class="token-row">
-        <input id="token" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
-        <button id="save-token" type="button">保存</button>
-        <span id="auth-state" class="hint"></span>
-      </div>
-    </details>
+  <main class="book trash-main">
+    <section class="hero">
+      <p class="kicker">TREERING · 回收站</p>
+      <h1>回收站</h1>
+      <p class="hero-meta">删除的经历会先放在这里，到期自动清理，也可以随时恢复或彻底删除。</p>
+    </section>
+
     <section class="card">
-      <h2>保留设置</h2>
-      <p class="hint">
-        删除的内容在这里保留
-        <input id="retention" type="number" min="0" max="3650" class="retention-input">
-        天后自动彻底删除；填 0 表示永不自动清理。
-        <button id="save-retention" type="button">保存</button>
+      <div class="section-head"><h2>保留设置</h2></div>
+      <p class="hint">删除的内容在这里保留一段时间后再自动彻底删除；填 0 表示永不自动清理。</p>
+      <div class="retention-row">
+        <label class="field">保留天数
+          <input id="retention" type="number" min="0" max="3650" class="retention-input">
+        </label>
+        <button id="save-retention" type="button" class="primary">保存</button>
         <button id="purge-now" type="button" class="ghost">清理已过期</button>
-      </p>
-      <p id="status" class="hint" role="status"></p>
+      </div>
+      <p id="status" class="status" role="status"></p>
     </section>
 
     <section class="card">
-      <h2>删除的经历 <span id="event-count" class="count"></span></h2>
+      <div class="section-head"><h2>删除的经历 <span id="event-count" class="count"></span></h2></div>
       <p id="empty-events" class="empty" hidden>回收站里还没有删除的经历。</p>
-      <ul id="trash-events" class="items"></ul>
+      <ul id="trash-events" class="items trash-items"></ul>
     </section>
 
     <section class="card">
-      <h2>删除的原始记录 <span id="entry-count" class="count"></span></h2>
+      <div class="section-head"><h2>删除的原始记录 <span id="entry-count" class="count"></span></h2></div>
       <p id="empty-entries" class="empty" hidden>回收站里还没有删除的原始记录。</p>
-      <ul id="trash-entries" class="items"></ul>
+      <ul id="trash-entries" class="items trash-items"></ul>
     </section>
   </main>
 

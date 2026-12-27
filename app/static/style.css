@@ -1149,3 +1149,192 @@ mark.hl {
 @media (prefers-reduced-motion: reduce) {
   .skeleton { animation: none; background: var(--line); }
 }
+
+/* ---------- 统一内页视觉（与纪念册主界面同步） ---------- */
+.topics-main,
+.trash-main,
+.story-main,
+.settings-main {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 10px 20px 90px;
+}
+
+.trash-main { display: block; }
+
+.book .card {
+  padding: 20px 22px;
+  margin-bottom: 22px;
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.book .card h2 {
+  font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", Georgia, serif;
+  font-size: 20px;
+  letter-spacing: 0.04em;
+}
+
+.book .card h3 { font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", Georgia, serif; }
+
+/* 章节故事 */
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.back-link:hover { color: var(--accent); }
+
+.story-hero { padding-top: 14px; }
+
+.story-card .narrative p { font-size: 15.5px; line-height: 2; margin: 0 0 14px; }
+.story-card .narrative p:last-child { margin-bottom: 0; }
+
+.book .story-events .when { min-width: 0; }
+
+.book .story-events {
+  display: block;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.book .story-events li {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 16px;
+  padding: 13px 8px 13px 28px;
+  border: 0;
+}
+
+.story-card .actions { display: flex; gap: 10px; margin-top: 18px; }
+
+/* 话题 */
+.topics-main .hero { margin-bottom: 24px; }
+.topics-main .section { margin-bottom: 28px; }
+
+.topics-grid {
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.topic-card.chapter-card {
+  padding: 18px 18px 16px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.topic-card.chapter-card h3 {
+  margin: 0;
+  font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", Georgia, serif;
+  font-size: 21px;
+}
+
+.topic-card .count { margin: 0; color: var(--muted); font-size: 13px; }
+
+.topic-detail { scroll-margin-top: 70px; }
+.topic-detail .topic-events { margin: 6px 0 0; }
+.topic-events li.item { padding: 13px 8px 13px 28px; border: 0; border-radius: 10px; }
+
+.topic-event-detail {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+
+.topic-event-detail h3 { margin: 0 0 6px; font-size: 16px; }
+.topic-event-detail p { margin: 8px 0 0; font-size: 14px; line-height: 1.7; color: var(--muted); }
+.topic-event-detail p.summary { color: var(--ink); }
+.topic-event-detail .actions { margin-top: 10px; font-size: 13.5px; }
+
+.suggestions {
+  display: grid;
+  gap: 0;
+  padding: 4px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.suggestion-row { align-items: center; padding: 12px 2px; }
+.suggestion-row:last-child { border-bottom: 0; }
+.suggestion-row strong { font-size: 15px; }
+
+/* 回收站 */
+.retention-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.retention-row .field { margin: 0; flex: 0 0 auto; }
+.retention-row .retention-input {
+  width: 92px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.retention-row .status { flex-basis: 100%; margin: 2px 0 0; }
+
+.trash-main .items .trash-item {
+  display: grid;
+  gap: 4px;
+  padding: 14px 2px;
+  border-top: 1px solid var(--line);
+}
+
+.trash-main .items .trash-item:first-child { border-top: 0; padding-top: 4px; }
+.trash-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.trash-title { margin: 0; font-size: 15.5px; }
+.trash-head .meta { color: var(--muted); font-size: 12.5px; }
+.trash-item .row-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+/* 设置页令牌卡片 */
+.settings-main #sec-token .token-row { align-items: flex-end; margin-top: 10px; gap: 10px; }
+.settings-main #sec-token .field { flex: 1; min-width: 220px; margin: 0; }
+.settings-main #sec-token .field input { max-width: 100%; }
+#token-state { display: block; margin-top: 10px; }
+
+/* 首次使用引导弹窗 */
+.token-setup { width: min(460px, calc(100% - 32px)); }
+.token-setup h3 { margin: 8px 0 10px; font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", Georgia, serif; font-size: 22px; }
+.token-setup .token-steps { margin: 10px 0 16px; padding-left: 20px; color: var(--muted); font-size: 13.5px; line-height: 1.9; }
+.token-setup code {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg-soft);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.token-setup .field { margin: 10px 0 6px; color: var(--ink); font-weight: 600; font-size: 13px; }
+.token-setup .field input { margin-top: 6px; }
+
+@media (max-width: 640px) {
+  .topics-main,
+  .trash-main,
+  .story-main,
+  .settings-main { padding: 6px 14px 72px; }
+  .book .card { padding: 16px 14px; margin-bottom: 16px; }
+  .book .story-events li { grid-template-columns: 1fr; gap: 2px; padding-left: 22px; }
+  .book .story-events .when { min-width: 0; }
+}

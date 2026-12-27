@@ -2,8 +2,6 @@
    参考 AstrBot 的「服务提供商」结构，但保持单文件零构建。 */
 "use strict";
 
-const TOKEN_KEY = "treering.token";
-const LEGACY_TOKEN_KEY = "treering_token";
 const $ = (selector) => document.querySelector(selector);
 
 const state = {
@@ -17,29 +15,16 @@ let editingId = null;
 let pendingDeleteId = null;
 
 function token() {
-  return localStorage.getItem(TOKEN_KEY) || localStorage.getItem(LEGACY_TOKEN_KEY) || "";
-}
-
-function saveToken(value) {
-  localStorage.setItem(TOKEN_KEY, value);
-  localStorage.removeItem(LEGACY_TOKEN_KEY);
+  return window.TR ? TR.token() : "";
 }
 
 async function api(path, options = {}) {
-  const headers = {
-    "Content-Type": "application/json",
-    ...(options.headers || {}),
-  };
-  const resp = await fetch(path, { ...options, headers: { ...headers, Authorization: `Bearer ${token()}` } });
-  if (resp.status === 401) {
-    openTokenDialog();
-    throw new Error("未授权");
+  try {
+    return await TR.api(path, options);
+  } catch (error) {
+    if (error.status === 401) openTokenDialog("认证失败：请重新填写 AUTH_TOKEN");
+    throw error;
   }
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    throw new Error((data && data.error && data.error.message) || `HTTP ${resp.status}`);
-  }
-  return data;
 }
 
 function status(text, isError = false) {
@@ -347,7 +332,6 @@ async function confirmImportPassword() {
 async function load() {
   if (!token()) {
     $("#need-token").hidden = false;
-    openTokenDialog();
     return;
   }
   $("#need-token").hidden = true;
@@ -854,17 +838,23 @@ async function saveSettings() {
 
 /* ---------- Token ---------- */
 
-function openTokenDialog() {
-  $("#token-input").value = token();
-  if (!$("#token-dialog").open) $("#token-dialog").showModal();
+function openTokenDialog(note = "") {
+  if (window.TR) TR.openTokenDialog(note || "");
 }
 
-function saveTokenFromDialog() {
-  const value = $("#token-input").value.trim();
-  if (!value) return;
-  saveToken(value);
-  $("#token-dialog").close();
-  load();
+function initTokenCard() {
+  const input = $("#settings-token");
+  const stateEl = $("#token-state");
+  if (!input || !stateEl) return;
+  input.value = token();
+  stateEl.textContent = token() ? "令牌已保存在当前浏览器" : "还没有保存令牌";
+  $("#save-settings-token").addEventListener("click", () => {
+    const value = input.value.trim();
+    TR.saveToken(value);
+    stateEl.textContent = value ? "令牌已保存" : "令牌已清空";
+    TR.toast(value ? "访问令牌已保存" : "访问令牌已清空");
+    if (value) load();
+  });
 }
 
 function escapeHtml(text) {
@@ -910,7 +900,6 @@ window.addEventListener("DOMContentLoaded", () => {
     };
     testProvider(provider, $("#p-test"));
   });
-  $("#token-save").addEventListener("click", saveTokenFromDialog);
   $("#export-data").addEventListener("click", () => openExportDialog("data"));
   $("#import-data").addEventListener("click", () => $("#import-file").click());
   $("#import-file").addEventListener("change", () => importData("data"));
@@ -945,5 +934,6 @@ window.addEventListener("DOMContentLoaded", () => {
     if (control.type === "number" || control.type === "text") control.addEventListener("input", markDirty);
   }
   initThemeRadios();
+  initTokenCard();
   load();
 });

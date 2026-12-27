@@ -4,6 +4,7 @@
 
   const TOKEN_KEY = "treering.token";
   const LEGACY_TOKEN_KEY = "treering_token";
+  const TOKEN_SETUP_KEY = "treering.tokenSetupDone";
   const THEME_KEY = "treering.theme";
   const THEME_ORDER = ["auto", "light", "dark"];
   const THEME_LABELS = { auto: "跟随系统", light: "浅色", dark: "深色" };
@@ -155,58 +156,86 @@
 
   /* ---------- 令牌弹窗 ---------- */
 
-  function pageTokenDialog() {
-    return document.querySelector("#token-dialog, #token-gate");
+  function tokenSetupDone() {
+    return localStorage.getItem(TOKEN_SETUP_KEY) === "1";
   }
 
-  function sharedTokenDialog() {
+  function markTokenSetupDone() {
+    localStorage.setItem(TOKEN_SETUP_KEY, "1");
+  }
+
+  function tokenDialog() {
     let dialog = document.getElementById("tr-token-dialog");
     if (dialog) return dialog;
     dialog = document.createElement("dialog");
     dialog.id = "tr-token-dialog";
-    dialog.className = "editor";
+    dialog.className = "editor token-setup";
     dialog.innerHTML =
-      '<form method="dialog">' +
+      '<form method="dialog" id="tr-token-form">' +
+      '<p class="kicker">TREERING · 开始使用</p>' +
       "<h3>连接你的时间线</h3>" +
-      '<p class="hint">输入服务端 .env 里的 AUTH_TOKEN。</p>' +
-      '<input id="tr-token-input" type="password" placeholder="AUTH_TOKEN" autocomplete="off">' +
+      '<p class="hint">输入服务端 <code>.env</code> 里的 <code>AUTH_TOKEN</code>。' +
+      "它只保存在这台浏览器里，换设备或清空浏览器数据后需要重新填写。</p>" +
+      '<ol class="token-steps">' +
+      "<li>打开服务器上项目目录里的 <code>.env</code> 文件</li>" +
+      "<li>找到 <code>AUTH_TOKEN=</code> 后面那一串并复制</li>" +
+      "<li>粘贴到下面保存；以后可在「设置 → 访问令牌」里查看或修改</li>" +
+      "</ol>" +
+      '<label class="field">AUTH_TOKEN' +
+      '<input id="tr-token-input" type="password" placeholder="粘贴 AUTH_TOKEN" autocomplete="off">' +
+      "</label>" +
+      '<p id="tr-token-note" class="status" role="status"></p>' +
       '<div class="editor-actions">' +
-      '<button type="button" class="ghost" data-tr-token-cancel>取消</button>' +
-      '<button type="submit" class="primary">保存</button>' +
+      '<button type="button" class="ghost" data-tr-token-skip>稍后再说</button>' +
+      '<button type="submit" class="primary">保存并继续</button>' +
       "</div>" +
       "</form>";
     document.body.appendChild(dialog);
-    dialog.querySelector("form").addEventListener("submit", (event) => {
+    dialog.querySelector("#tr-token-form").addEventListener("submit", (event) => {
       event.preventDefault();
-      const value = dialog.querySelector("#tr-token-input").value.trim();
-      if (!value) return;
+      const input = dialog.querySelector("#tr-token-input");
+      const note = dialog.querySelector("#tr-token-note");
+      const value = input.value.trim();
+      if (!value) {
+        note.textContent = "请先粘贴 AUTH_TOKEN";
+        note.classList.add("error");
+        input.focus();
+        return;
+      }
       saveToken(value);
+      markTokenSetupDone();
+      dialog.close();
       location.reload();
     });
-    dialog.querySelector("[data-tr-token-cancel]").addEventListener("click", () => dialog.close());
+    dialog.querySelector("[data-tr-token-skip]").addEventListener("click", () => {
+      markTokenSetupDone();
+      dialog.close();
+    });
+    dialog.addEventListener("cancel", () => {
+      markTokenSetupDone();
+    });
     return dialog;
   }
 
-  function openTokenDialog() {
-    const dialog = pageTokenDialog();
-    if (dialog) {
-      const input = dialog.querySelector("#token-input");
-      if (input && !input.value) input.value = token();
-      const note = dialog.querySelector("#token-note");
-      if (note) note.textContent = "";
-      if (!dialog.open) dialog.showModal();
-      if (input) {
-        input.focus();
-        input.select();
-      }
-      return;
-    }
-    const shared = sharedTokenDialog();
-    const input = shared.querySelector("#tr-token-input");
+  function openTokenDialog(note = "") {
+    const dialog = tokenDialog();
+    const input = dialog.querySelector("#tr-token-input");
+    const status = dialog.querySelector("#tr-token-note");
     input.value = token();
-    if (!shared.open) shared.showModal();
+    status.textContent = note || "";
+    status.classList.toggle("error", Boolean(note));
+    if (!dialog.open) dialog.showModal();
     input.focus();
     input.select();
+  }
+
+  function maybeFirstRunTokenSetup() {
+    if (token()) {
+      if (!tokenSetupDone()) markTokenSetupDone();
+      return;
+    }
+    if (tokenSetupDone()) return;
+    setTimeout(() => openTokenDialog(), 150);
   }
 
   /* ---------- 绑定 ---------- */
@@ -217,9 +246,7 @@
       if (!button.querySelector("svg")) button.innerHTML = icon("theme");
       button.addEventListener("click", cycleTheme);
     }
-    for (const button of document.querySelectorAll("[data-token-open]")) {
-      button.addEventListener("click", openTokenDialog);
-    }
+    maybeFirstRunTokenSetup();
     // 兼容异步渲染出来的带 data-icon 元素
     const observer = new MutationObserver(() => hydrateIcons());
     observer.observe(document.body, { childList: true, subtree: true });

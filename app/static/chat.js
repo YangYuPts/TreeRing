@@ -7,9 +7,6 @@ const el = {
   composer: document.getElementById("composer"),
   send: document.getElementById("chat-send"),
   status: document.getElementById("chat-state"),
-  gate: document.getElementById("token-gate"),
-  tokenForm: document.getElementById("token-form"),
-  tokenInput: document.getElementById("token-input"),
 };
 
 const EXAMPLES = [
@@ -21,14 +18,6 @@ const EXAMPLES = [
 let lastDay = null;
 let retryNode = null;
 let scrollButton = null;
-
-function loadToken() {
-  return TR.token();
-}
-
-function saveToken(value) {
-  TR.saveToken(value);
-}
 
 function setStatus(text, isError = false) {
   el.status.textContent = text || "";
@@ -218,6 +207,12 @@ async function boot() {
   el.messages.textContent = "";
   lastDay = null;
   retryNode = null;
+  if (!TR.token()) {
+    renderEmpty();
+    setStatus("还没有设置访问令牌，请到「设置 → 访问令牌」填写 AUTH_TOKEN。", true);
+    el.input.focus();
+    return;
+  }
   try {
     const data = await TR.api("/chat/messages?limit=60");
     renderHistory(data.messages || []);
@@ -236,8 +231,7 @@ async function boot() {
 }
 
 function promptToken() {
-  if (!el.gate.open) el.gate.showModal();
-  el.tokenInput.focus();
+  TR.openTokenDialog("认证失败：请重新填写 AUTH_TOKEN");
 }
 
 function setSending(active) {
@@ -344,19 +338,5 @@ scrollButton.innerHTML = TR.icon("down", 16);
 scrollButton.addEventListener("click", () => scrollToBottom(true));
 document.querySelector(".chat-main").appendChild(scrollButton);
 
-el.tokenForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const value = el.tokenInput.value.trim();
-  if (!value) return;
-  state.token = value;
-  saveToken(value);
-  el.gate.close();
-  boot();
-});
-
-state.token = loadToken();
-if (state.token) {
-  boot();
-} else {
-  promptToken();
-}
+state.token = TR.token();
+boot();

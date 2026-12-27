@@ -14,32 +14,39 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/common.js"></script>
 </head>
-<body>
+<body class="book-body">
   <header class="topbar">
     <div class="brand">
       <span class="ring" aria-hidden="true"></span>
-      <h1 id="chapter-name">章节</h1>
-      <span class="tagline" id="chapter-kind"></span>
+      <h1>TreeRing</h1>
+      <span class="tagline">人生纪念册 · 本地优先</span>
     </div>
     <nav class="nav" aria-label="导航">
       <a href="/" title="聊天"><span data-icon="chat"></span>聊天</a>
       <a href="/timeline" class="active" title="时间线"><span data-icon="book"></span>时间线</a>
       <a href="/topics" title="话题"><span data-icon="tag"></span>话题</a>
       <a href="/settings" title="设置"><span data-icon="settings"></span>设置</a>
-      <button type="button" class="ghost icon-btn" data-token-open title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
+      <a href="/trash" title="回收站"><span data-icon="trash"></span>回收站</a>
       <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
     </nav>
   </header>
 
-  <main class="story-main">
+  <main class="book story-main">
+    <a class="back-link" href="/timeline">← 返回时间线</a>
+
+    <section class="hero story-hero">
+      <p class="kicker" id="chapter-kind">章节故事</p>
+      <h1 id="chapter-name">章节</h1>
+      <p id="story-state" class="hero-meta" role="status">正在打开这一章…</p>
+    </section>
+
     <p id="need-token" class="notice" hidden>
-      还没有保存 AUTH_TOKEN。请先回时间线页填入 token。
+      还没有保存 AUTH_TOKEN。请到「设置 → 访问令牌」填写后刷新本页。
     </p>
     <p id="story-error" class="notice error" hidden></p>
-    <p id="story-state" class="hint">正在生成这一章的故事…</p>
 
     <section class="card story-card" id="story-card" hidden>
-      <h2 id="story-title"></h2>
+      <div class="section-head"><h2 id="story-title"></h2></div>
       <div id="story-narrative" class="narrative"></div>
       <div class="actions">
         <button id="story-refresh" class="ghost" type="button">重新生成</button>
@@ -47,8 +54,8 @@
     </section>
 
     <section class="card" id="events-card" hidden>
-      <h2>这一章的事件</h2>
-      <ol id="story-events" class="story-events"></ol>
+      <div class="section-head"><h2>这一章的事件</h2></div>
+      <ol id="story-events" class="items timeline-items story-events"></ol>
     </section>
   </main>
 

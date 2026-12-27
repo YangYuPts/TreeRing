@@ -19,7 +19,7 @@
     <div class="brand">
       <span class="ring" aria-hidden="true"></span>
       <h1>TreeRing</h1>
-      <span class="tagline">话题 · 聚合浏览</span>
+      <span class="tagline">人生纪念册 · 本地优先</span>
     </div>
     <nav class="nav" aria-label="导航">
       <a href="/" title="聊天"><span data-icon="chat"></span>聊天</a>
@@ -27,32 +27,39 @@
       <a href="/topics" class="active" title="话题"><span data-icon="tag"></span>话题</a>
       <a href="/settings" title="设置"><span data-icon="settings"></span>设置</a>
       <a href="/trash" title="回收站"><span data-icon="trash"></span>回收站</a>
-      <button type="button" class="ghost icon-btn" data-token-open title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
       <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
     </nav>
   </header>
 
-  <main class="topics-main">
-    <section>
-      <h2>话题</h2>
-      <p class="hint">话题只把相关的事件聚在一起看，不会改写事件。</p>
-      <div id="topic-list" class="topics-grid"></div>
-      <p id="topics-empty" class="hint" hidden>还没有话题。从下面的建议里挑一个加入吧。</p>
+  <main class="book topics-main">
+    <section class="hero">
+      <p class="kicker">TREERING · 话题</p>
+      <h1>话题</h1>
+      <p class="hero-meta">把相关的事件聚在一起看，只做聚合与浏览，不改写事件本身。</p>
     </section>
 
-    <section id="topic-detail" hidden>
+    <section class="section">
+      <div class="section-head"><h2>所有话题</h2></div>
+      <p class="hint">从下面的建议里挑一个加入即可建立话题。</p>
+      <div id="topic-list" class="chapter-grid topics-grid"></div>
+      <p id="topics-empty" class="empty" hidden>还没有话题。从下面的建议里挑一个加入吧。</p>
+    </section>
+
+    <section id="topic-detail" class="card topic-detail" hidden>
+      <p class="kicker">话题</p>
       <h2 id="topic-title"></h2>
       <p id="topic-meta" class="hint"></p>
-      <ul id="topic-events" class="topic-events"></ul>
+      <ul id="topic-events" class="items topic-events"></ul>
+      <div id="topic-event-detail" class="topic-event-detail" hidden></div>
     </section>
 
-    <section>
-      <h2>建议</h2>
+    <section class="section">
+      <div class="section-head"><h2>建议</h2></div>
       <p class="hint">来自实体、章节主题和常见人生关键词，点「加入」即可建为话题。</p>
-      <div id="suggestions"></div>
+      <div id="suggestions" class="suggestions"></div>
     </section>
 
-    <p id="state" class="hint" role="status"></p>
+    <p id="state" class="status" role="status"></p>
   </main>
 
   <script src="/static/topics.js"></script>

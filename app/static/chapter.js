@@ -1,17 +1,7 @@
 /* 章节故事页：读 ?id= 章节，取叙事 + 事件列表；可重新生成。 */
 "use strict";
 
-const TOKEN_KEY = "treering.token";
-const LEGACY_TOKEN_KEY = "treering_token";
 const $ = (id) => document.getElementById(id);
-
-function token() {
-  return (
-    localStorage.getItem(TOKEN_KEY) ||
-    localStorage.getItem(LEGACY_TOKEN_KEY) ||
-    ""
-  );
-}
 
 function chapterId() {
   return new URLSearchParams(window.location.search).get("id") || "";
@@ -19,25 +9,24 @@ function chapterId() {
 
 function fmtTime(item) {
   const raw = item.start_time;
-  if (!raw) return "时间不详";
-  const text = String(raw).replace("T", " ").slice(0, 16);
+  if (!raw) return item.time_raw || "时间不详";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return item.time_raw || "时间不详";
   const precision = item.time_precision || "unknown";
-  if (precision === "year") return text.slice(0, 4);
-  if (precision === "month") return text.slice(0, 7);
-  if (precision === "day" || precision === "exact") return text;
-  return text;
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const pad = (n) => String(n).padStart(2, "0");
+  if (precision === "year") return `${year} 年`;
+  if (precision === "month") return `${year} 年 ${month} 月`;
+  if (precision === "day") return `${year} 年 ${month} 月 ${day} 日`;
+  if (precision === "exact") return `${year}-${pad(month)}-${pad(day)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${year} 年 ${month} 月 ${day} 日`;
 }
 
-async function api(path) {
-  const headers = { "Content-Type": "application/json" };
-  if (token()) headers.Authorization = "Bearer " + token();
-  const response = await fetch(path, { headers });
-  if (response.status === 401) throw new Error("认证失败：请先回时间线页填入 AUTH_TOKEN");
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error((body.error && body.error.message) || response.statusText);
-  }
-  return body;
+function errorText(err) {
+  if (err && err.status === 401) return "认证失败：请到「设置 → 访问令牌」填写 AUTH_TOKEN";
+  return (err && err.message) || "出错了";
 }
 
 function renderEvents(events) {
@@ -45,21 +34,25 @@ function renderEvents(events) {
   list.textContent = "";
   for (const item of events) {
     const li = document.createElement("li");
+    li.className = "item";
+    const dot = document.createElement("span");
+    dot.className = "dot";
     const when = document.createElement("span");
     when.className = "when";
     when.textContent = fmtTime(item);
     const body = document.createElement("div");
-    body.className = "body";
-    const title = document.createElement("strong");
-    title.textContent = item.title || "(无标题)";
+    body.className = "item-main";
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = item.title || "（无标题）";
     body.appendChild(title);
     if (item.summary) {
-      const summary = document.createElement("p");
+      const summary = document.createElement("div");
+      summary.className = "summary";
       summary.textContent = item.summary;
       body.appendChild(summary);
     }
-    li.appendChild(when);
-    li.appendChild(body);
+    li.append(dot, when, body);
     list.appendChild(li);
   }
 }
@@ -80,12 +73,13 @@ async function load(refresh = false) {
   const state = $("story-state");
   const error = $("story-error");
   error.hidden = true;
+  $("need-token").hidden = true;
 
   if (!id) {
     state.textContent = "缺少章节 id。";
     return;
   }
-  if (!token()) {
+  if (!TR.token()) {
     $("need-token").hidden = false;
     state.textContent = "";
     return;
@@ -95,10 +89,11 @@ async function load(refresh = false) {
   $("story-refresh").disabled = true;
   try {
     const query = refresh ? "?refresh=true" : "";
-    const data = await api(`/api/v1/chapters/${encodeURIComponent(id)}/story${query}`);
+    const data = await TR.api(`/api/v1/chapters/${encodeURIComponent(id)}/story${query}`);
     state.textContent = "";
     $("chapter-name").textContent = data.chapter.name;
-    $("chapter-kind").textContent = `${data.chapter.kind === "theme" ? "主题" : "时期"} · ${data.events.length} 个事件`;
+    $("chapter-kind").textContent =
+      `章节故事 · ${data.chapter.kind === "theme" ? "主题" : "时期"} · ${data.events.length} 个事件`;
     $("story-title").textContent = data.story.title || data.chapter.name;
     renderNarrative(data.story.narrative);
     $("story-card").hidden = false;
@@ -107,7 +102,7 @@ async function load(refresh = false) {
   } catch (err) {
     state.textContent = "";
     error.hidden = false;
-    error.textContent = err.message;
+    error.textContent = errorText(err);
   } finally {
     $("story-refresh").disabled = false;
   }

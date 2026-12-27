@@ -14,36 +14,55 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/common.js"></script>
 </head>
-<body>
+<body class="book-body">
   <header class="topbar">
     <div class="brand">
       <span class="ring" aria-hidden="true"></span>
-      <h1>设置</h1>
-      <span class="tagline">模型与管道</span>
+      <h1>TreeRing</h1>
+      <span class="tagline">人生纪念册 · 本地优先</span>
     </div>
     <nav class="nav" aria-label="导航">
       <a href="/" title="聊天"><span data-icon="chat"></span>聊天</a>
       <a href="/timeline" title="时间线"><span data-icon="book"></span>时间线</a>
       <a href="/topics" title="话题"><span data-icon="tag"></span>话题</a>
       <a href="/settings" class="active" title="设置"><span data-icon="settings"></span>设置</a>
-      <button type="button" class="ghost icon-btn" data-token-open title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
+      <a href="/trash" title="回收站"><span data-icon="trash"></span>回收站</a>
       <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
     </nav>
   </header>
 
-  <main class="settings-main">
+  <main class="book settings-main">
+    <section class="hero">
+      <p class="kicker">TREERING · 设置</p>
+      <h1>设置</h1>
+      <p class="hero-meta">模型、访问令牌、主动提问与数据备份，都放在这一页。</p>
+    </section>
+
     <p id="need-token" class="notice" hidden>
-      还没有保存访问令牌。请点顶部钥匙按钮填入令牌，再回到这里。
+      还没有保存访问令牌。在下方「访问令牌」里填入 AUTH_TOKEN 后即可加载设置。
     </p>
 
     <nav class="settings-toc" aria-label="设置分区">
+      <a href="#sec-token">访问令牌</a>
       <a href="#sec-models">模型</a>
       <a href="#sec-roles">角色绑定</a>
       <a href="#sec-proactive">主动提问</a>
       <a href="#sec-interface">界面与数据</a>
       <a href="#sec-appearance">外观</a>
-      <a href="#sec-data">备份</a>
+      <a href="#data-card">备份</a>
     </nav>
+
+    <section class="card" id="sec-token">
+      <div class="section-head"><h2>访问令牌</h2></div>
+      <p class="hint">访问令牌是服务端 <code>.env</code> 里的 <code>AUTH_TOKEN</code>，只保存在当前浏览器，不会随备份导出。第一次使用或换了浏览器时需要填写；首次进入时也会自动弹出引导。</p>
+      <div class="token-row">
+        <label class="field">AUTH_TOKEN
+          <input id="settings-token" type="password" placeholder="粘贴 AUTH_TOKEN" autocomplete="off">
+        </label>
+        <button id="save-settings-token" type="button" class="primary">保存令牌</button>
+        <span id="token-state" class="hint" role="status"></span>
+      </div>
+    </section>
 
     <section class="card" id="sec-models">
       <div class="card-head">
@@ -283,18 +302,6 @@
       <div class="editor-actions">
         <button id="import-password-cancel" type="button">取消</button>
         <button id="import-password-confirm" type="button" class="primary">解密并导入</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="token-dialog" class="editor">
-    <form method="dialog">
-      <h3>先保存 AUTH_TOKEN</h3>
-      <label>AUTH_TOKEN
-        <input id="token-input" type="password" autocomplete="off">
-      </label>
-      <div class="editor-actions">
-        <button id="token-save" type="button" class="primary">保存并继续</button>
       </div>
     </form>
   </dialog>

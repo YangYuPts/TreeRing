@@ -28,7 +28,6 @@
       <a href="/settings" title="设置"><span data-icon="settings"></span>设置</a>
       <button id="open-search" type="button" class="ghost icon-btn" title="搜索" aria-label="搜索"><span data-icon="search"></span></button>
       <a href="/trash" title="回收站"><span data-icon="trash"></span>回收站</a>
-      <button id="open-token" type="button" class="ghost icon-btn" title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
       <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
     </nav>
   </header>
@@ -166,19 +165,6 @@
       <div class="sheet-actions">
         <button id="confirm-delete-cancel" type="button" class="ghost">取消</button>
         <button id="confirm-delete-ok" type="button" class="danger">删除</button>
-      </div>
-    </div>
-  </dialog>
-
-  <dialog id="token-dialog" class="sheet">
-    <div class="sheet-body">
-      <h3>认证令牌</h3>
-      <p class="hint">填服务器 `.env` 里的 AUTH_TOKEN，只保存在这台浏览器。</p>
-      <input id="token-input" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
-      <p id="token-note" class="hint" role="status"></p>
-      <div class="sheet-actions">
-        <button id="token-cancel" type="button" class="ghost">取消</button>
-        <button id="token-save" type="button" class="primary">保存</button>
       </div>
     </div>
   </dialog>

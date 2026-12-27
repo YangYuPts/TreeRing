@@ -19,14 +19,14 @@
     <div class="brand">
       <span class="ring" aria-hidden="true"></span>
       <h1>TreeRing</h1>
-      <span class="tagline">像朋友一样，聊聊你的人生</span>
+      <span class="tagline">人生纪念册 · 本地优先</span>
     </div>
     <nav class="nav" aria-label="导航">
       <a href="/" class="active" title="聊天"><span data-icon="chat"></span>聊天</a>
       <a href="/timeline" title="时间线"><span data-icon="book"></span>时间线</a>
       <a href="/topics" title="话题"><span data-icon="tag"></span>话题</a>
       <a href="/settings" title="设置"><span data-icon="settings"></span>设置</a>
-      <button type="button" class="ghost icon-btn" data-token-open title="认证令牌" aria-label="认证令牌"><span data-icon="key"></span></button>
+      <a href="/trash" title="回收站"><span data-icon="trash"></span>回收站</a>
       <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
     </nav>
   </header>
@@ -41,17 +41,6 @@
       <button id="chat-send" type="submit" class="primary">发送</button>
     </form>
   </main>
-
-  <dialog id="token-gate" class="editor">
-    <form method="dialog" id="token-form">
-      <h3>连接你的时间线</h3>
-      <p class="hint">第一次使用，输入服务端 .env 里的 AUTH_TOKEN。</p>
-      <input id="token-input" type="password" placeholder="AUTH_TOKEN" autocomplete="off">
-      <div class="editor-actions">
-        <button type="submit" class="primary">连接</button>
-      </div>
-    </form>
-  </dialog>
 
   <script src="/static/chat.js"></script>
 </body>

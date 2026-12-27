@@ -1,12 +1,7 @@
 /* 回收站：列表、恢复、彻底删除、保留天数（全部走 /api/v1/trash）。 */
 "use strict";
 
-const TOKEN_KEY = "treering.token";
 const $ = (id) => document.getElementById(id);
-
-function token() {
-  return localStorage.getItem(TOKEN_KEY) || "";
-}
 
 function setStatus(text, isError = false) {
   const el = $("status");
@@ -14,21 +9,9 @@ function setStatus(text, isError = false) {
   el.classList.toggle("error", isError);
 }
 
-async function api(path, options = {}) {
-  const headers = Object.assign(
-    { "Content-Type": "application/json" },
-    options.headers || {},
-  );
-  if (token()) headers.Authorization = "Bearer " + token();
-  const response = await fetch(path, Object.assign({}, options, { headers }));
-  if (response.status === 401) {
-    throw new Error("认证失败：请先在上方填入 AUTH_TOKEN");
-  }
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error((body.error && body.error.message) || response.statusText);
-  }
-  return body;
+function errorText(error) {
+  if (error && error.status === 401) return "认证失败：请到「设置 → 访问令牌」填写 AUTH_TOKEN";
+  return (error && error.message) || "请求失败";
 }
 
 function fmtDeleted(item) {
@@ -40,101 +23,105 @@ function fmtDeleted(item) {
   return `删除于 ${stamp} · 还剩 ${item.days_left} 天`;
 }
 
+function actionButton(label, className, handler) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  if (className) button.className = className;
+  button.addEventListener("click", handler);
+  return button;
+}
+
 function eventItem(item) {
   const li = document.createElement("li");
+  li.className = "trash-item";
+  const head = document.createElement("div");
+  head.className = "trash-head";
   const title = document.createElement("strong");
+  title.className = "trash-title";
   title.textContent = item.title || "(无标题)";
   const meta = document.createElement("span");
   meta.className = "meta";
   meta.textContent = `${item.start_time || "时间未知"} · ${fmtDeleted(item)}`;
+  head.append(title, meta);
   const actions = document.createElement("div");
   actions.className = "row-actions";
-  const restore = document.createElement("button");
-  restore.type = "button";
-  restore.textContent = "恢复";
-  restore.addEventListener("click", async () => {
+  const restore = actionButton("恢复", "small", async () => {
     try {
-      await api(`/api/v1/trash/events/${item.event_id}/restore`, { method: "POST" });
+      await TR.api(`/api/v1/trash/events/${item.event_id}/restore`, { method: "POST" });
       setStatus("已恢复，回到时间线了");
       await load();
     } catch (error) {
-      setStatus(error.message, true);
+      setStatus(errorText(error), true);
     }
   });
-  const purge = document.createElement("button");
-  purge.type = "button";
-  purge.className = "ghost danger";
-  purge.textContent = "彻底删除";
-  purge.addEventListener("click", async () => {
+  const purge = actionButton("彻底删除", "ghost danger small", async () => {
     if (!window.confirm(`彻底删除「${item.title || "(无标题)"}」？不可恢复。`)) return;
     try {
-      await api(`/api/v1/trash/events/${item.event_id}`, { method: "DELETE" });
+      await TR.api(`/api/v1/trash/events/${item.event_id}`, { method: "DELETE" });
       setStatus("已彻底删除");
       await load();
     } catch (error) {
-      setStatus(error.message, true);
+      setStatus(errorText(error), true);
     }
   });
   actions.append(restore, purge);
-  li.append(title, meta, actions);
+  li.append(head, actions);
   return li;
 }
 
 function entryItem(item) {
   const li = document.createElement("li");
+  li.className = "trash-item";
+  const head = document.createElement("div");
+  head.className = "trash-head";
   const text = document.createElement("p");
-  text.className = "entry-text";
+  text.className = "entry-text trash-title";
   text.textContent = item.content;
   const meta = document.createElement("span");
   meta.className = "meta";
   meta.textContent = `${item.source_channel || "web"} · ${fmtDeleted(item)}`;
+  head.append(text, meta);
   const actions = document.createElement("div");
   actions.className = "row-actions";
-  const restore = document.createElement("button");
-  restore.type = "button";
-  restore.textContent = "恢复";
-  restore.addEventListener("click", async () => {
+  const restore = actionButton("恢复", "small", async () => {
     try {
-      await api(`/api/v1/trash/entries/${item.entry_id}/restore`, { method: "POST" });
+      await TR.api(`/api/v1/trash/entries/${item.entry_id}/restore`, { method: "POST" });
       setStatus("已恢复原始记录");
       await load();
     } catch (error) {
-      setStatus(error.message, true);
+      setStatus(errorText(error), true);
     }
   });
-  const purge = document.createElement("button");
-  purge.type = "button";
-  purge.className = "ghost danger";
-  purge.textContent = "彻底删除";
-  purge.addEventListener("click", async () => {
+  const purge = actionButton("彻底删除", "ghost danger small", async () => {
     if (!window.confirm("彻底删除这条原始记录？不可恢复。")) return;
     try {
-      await api(`/api/v1/trash/entries/${item.entry_id}`, { method: "DELETE" });
+      await TR.api(`/api/v1/trash/entries/${item.entry_id}`, { method: "DELETE" });
       setStatus("已彻底删除");
       await load();
     } catch (error) {
-      setStatus(error.message, true);
+      setStatus(errorText(error), true);
     }
   });
   actions.append(restore, purge);
-  li.append(text, meta, actions);
+  li.append(head, actions);
   return li;
 }
 
 async function load() {
   try {
-    const data = await api("/api/v1/trash");
+    const data = await TR.api("/api/v1/trash");
     $("retention").value = data.retention_days;
     const events = data.events || [];
     const entries = data.entries || [];
-    $("event-count").textContent = events.length ? `(${events.length})` : "";
-    $("entry-count").textContent = entries.length ? `(${entries.length})` : "";
+    $("event-count").textContent = events.length ? `· ${events.length}` : "";
+    $("entry-count").textContent = entries.length ? `· ${entries.length}` : "";
     $("empty-events").hidden = events.length > 0;
     $("empty-entries").hidden = entries.length > 0;
     $("trash-events").replaceChildren(...events.map(eventItem));
     $("trash-entries").replaceChildren(...entries.map(entryItem));
   } catch (error) {
-    setStatus(error.message, true);
+    setStatus(errorText(error), true);
   }
 }
 
@@ -145,42 +132,35 @@ async function saveRetention() {
     return;
   }
   try {
-    await api("/api/v1/settings", {
+    await TR.api("/api/v1/settings", {
       method: "PATCH",
       body: JSON.stringify({ trash: { retention_days: days } }),
     });
     setStatus(`已保存：保留 ${days} 天${days === 0 ? "（永不自动清理）" : ""}`);
     await load();
   } catch (error) {
-    setStatus(error.message, true);
+    setStatus(errorText(error), true);
   }
 }
 
 async function purgeNow() {
   try {
-    const result = await api("/api/v1/trash/purge", { method: "POST" });
+    const result = await TR.api("/api/v1/trash/purge", { method: "POST" });
     setStatus(`已清理过期内容：事件 ${result.events} 条、记录 ${result.entries} 条`);
     await load();
   } catch (error) {
-    setStatus(error.message, true);
+    setStatus(errorText(error), true);
   }
 }
 
 function init() {
-  $("token").value = token();
-  $("save-token").addEventListener("click", () => {
-    const value = $("token").value.trim();
-    localStorage.setItem(TOKEN_KEY, value);
-    $("auth-state").textContent = value ? "已保存" : "已清空";
-    load();
-  });
   $("save-retention").addEventListener("click", saveRetention);
   $("purge-now").addEventListener("click", purgeNow);
   $("retention").addEventListener("keydown", (event) => {
     if (event.key === "Enter") saveRetention();
   });
-  if (!token()) {
-    setStatus("先填入 AUTH_TOKEN 再加载回收站");
+  if (!TR.token()) {
+    setStatus("还没有设置访问令牌，请到「设置 → 访问令牌」填写 AUTH_TOKEN。", true);
     return;
   }
   load();

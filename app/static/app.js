@@ -2,7 +2,6 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const TOKEN_KEY = "treering.token";
 
 const state = {
   items: [],
@@ -26,18 +25,12 @@ let followupSession = null;
 /* ---------- 基础 ---------- */
 
 function token() {
-  return localStorage.getItem(TOKEN_KEY) || "";
+  return window.TR ? TR.token() : "";
 }
 
 function setStatus(text, isError = false) {
   const el = $("status");
   if (!el) return;
-  el.textContent = text;
-  el.classList.toggle("error", isError);
-}
-
-function setTokenNote(text, isError = false) {
-  const el = $("token-note");
   el.textContent = text;
   el.classList.toggle("error", isError);
 }
@@ -349,8 +342,7 @@ function renderTimeline() {
 
 async function loadTimeline(reset = false) {
   if (!token()) {
-    setStatus("先设置访问令牌（点顶部钥匙按钮）");
-    openTokenDialog();
+    setStatus("请到「设置 → 访问令牌」填写 AUTH_TOKEN");
     return;
   }
   if (state.loading) return;
@@ -891,16 +883,7 @@ function closeSearch() {
 /* ---------- 令牌 ---------- */
 
 function openTokenDialog(note = "") {
-  $("token-input").value = token();
-  setTokenNote(note, Boolean(note));
-  $("token-dialog").showModal();
-}
-
-function saveToken() {
-  localStorage.setItem(TOKEN_KEY, $("token-input").value.trim());
-  setTokenNote("已保存");
-  $("token-dialog").close();
-  refreshAll();
+  if (window.TR) TR.openTokenDialog(note || "");
 }
 
 /* ---------- 关联确认 ---------- */
@@ -983,9 +966,6 @@ function escapeHtml(text) {
 }
 
 function init() {
-  $("open-token").addEventListener("click", () => openTokenDialog());
-  $("token-save").addEventListener("click", saveToken);
-  $("token-cancel").addEventListener("click", () => $("token-dialog").close());
   $("open-compose").addEventListener("click", () => {
     setStatus("");
     $("compose-dialog").showModal();
