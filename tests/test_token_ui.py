@@ -13,7 +13,30 @@ def test_settings_page_has_token_card(client):
     assert 'id="settings-token"' in html
     assert 'id="save-settings-token"' in html
     assert "访问令牌" in html
-    assert 'href="#sec-token"' in html
+    assert 'id="settings-tabs"' in html
+    assert 'data-settings-tab="token"' in html
+
+
+def test_settings_split_into_tabs_with_floating_save(client):
+    html = client.get("/settings").text
+    for tab in ("token", "models", "roles", "proactive", "interface", "data"):
+        assert f'class="settings-tab" role="tab" data-settings-tab="{tab}"' in html, tab
+    assert html.count('class="settings-tab"') == 6
+    for section in ("sec-token", "sec-models", "sec-embedding", "sec-roles",
+                    "sec-proactive", "sec-interface", "sec-appearance", "data-card"):
+        assert f'id="{section}"' in html, section
+    assert 'class="save-fab" id="save-bar"' in html
+    assert 'id="save"' in html
+    assert "settings-toc" not in html
+
+    settings_js = client.get("/static/settings.js").text
+    for marker in ("switchTab", "initTabs", "SAVE_TABS", "syncSaveVisibility", "TAB_ALIASES"):
+        assert marker in settings_js, marker
+
+    css = client.get("/static/style.css").text
+    assert ".settings-tabs {" in css
+    assert ".save-fab {" in css
+    assert "position: fixed;" in css
 
 
 def test_pages_no_legacy_token_ui(client):

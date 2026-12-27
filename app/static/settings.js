@@ -10,6 +10,8 @@ const state = {
   types: [],
   vendors: [],
   catalog: { chat: [], embedding: [] },
+  tab: "models",
+  dirty: false,
 };
 let editingId = null;
 let pendingDeleteId = null;
@@ -365,13 +367,95 @@ function initThemeRadios() {
 }
 
 function markDirty() {
+  state.dirty = true;
   const note = $("#dirty-note");
   if (note) note.hidden = false;
+  syncSaveVisibility();
 }
 
 function clearDirty() {
+  state.dirty = false;
   const note = $("#dirty-note");
   if (note) note.hidden = true;
+  syncSaveVisibility();
+}
+
+/* ---------- 设置分区（小页） ---------- */
+
+const TAB_ALIASES = {
+  "#sec-token": "token",
+  "#sec-models": "models",
+  "#sec-embedding": "models",
+  "#sec-roles": "roles",
+  "#sec-proactive": "proactive",
+  "#sec-interface": "interface",
+  "#sec-appearance": "interface",
+  "#data-card": "data",
+  "#sec-data": "data",
+};
+const TAB_HASH = {
+  token: "#sec-token",
+  models: "#sec-models",
+  roles: "#sec-roles",
+  proactive: "#sec-proactive",
+  interface: "#sec-interface",
+  data: "#data-card",
+};
+const SAVE_TABS = new Set(["roles", "proactive", "interface"]);
+
+function tabFromHash() {
+  return TAB_ALIASES[(location.hash || "").toLowerCase()] || null;
+}
+
+function syncSaveVisibility() {
+  const button = $("#save");
+  if (!button) return;
+  button.hidden = !(state.dirty || SAVE_TABS.has(state.tab));
+}
+
+function switchTab(tab, updateHash = true) {
+  const tabs = [...document.querySelectorAll("button.settings-tab")];
+  if (!tabs.some((el) => el.dataset.settingsTab === tab)) tab = "models";
+  state.tab = tab;
+  for (const el of tabs) {
+    const active = el.dataset.settingsTab === tab;
+    el.classList.toggle("active", active);
+    el.setAttribute("aria-selected", active ? "true" : "false");
+    el.tabIndex = active ? 0 : -1;
+  }
+  for (const section of document.querySelectorAll(".settings-main section[data-settings-tab]")) {
+    section.hidden = section.dataset.settingsTab !== tab;
+  }
+  if (updateHash && TAB_HASH[tab] && location.hash !== TAB_HASH[tab]) {
+    history.replaceState(null, "", TAB_HASH[tab]);
+  }
+  syncSaveVisibility();
+  const tabsEl = $("#settings-tabs");
+  if (tabsEl) {
+    const top = tabsEl.getBoundingClientRect().top + window.scrollY - 78;
+    if (window.scrollY > top) window.scrollTo({ top: Math.max(top, 0) });
+  }
+}
+
+function initTabs() {
+  const tabs = [...document.querySelectorAll("button.settings-tab")];
+  tabs.forEach((el, index) => {
+    el.addEventListener("click", () => switchTab(el.dataset.settingsTab));
+    el.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      event.preventDefault();
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      const next = tabs[(index + step + tabs.length) % tabs.length];
+      next.focus();
+      switchTab(next.dataset.settingsTab);
+    });
+  });
+  window.addEventListener("hashchange", () => {
+    const tab = tabFromHash();
+    if (tab && tab !== state.tab) switchTab(tab, false);
+  });
+  const initial = token() ? tabFromHash() || "models" : "token";
+  switchTab(initial, false);
 }
 
 function renderModels() {
@@ -853,7 +937,10 @@ function initTokenCard() {
     TR.saveToken(value);
     stateEl.textContent = value ? "令牌已保存" : "令牌已清空";
     TR.toast(value ? "访问令牌已保存" : "访问令牌已清空");
-    if (value) load();
+    if (value) {
+      if (state.tab === "token") switchTab("models");
+      load();
+    }
   });
 }
 
@@ -933,6 +1020,7 @@ window.addEventListener("DOMContentLoaded", () => {
     control.addEventListener("change", markDirty);
     if (control.type === "number" || control.type === "text") control.addEventListener("input", markDirty);
   }
+  initTabs();
   initThemeRadios();
   initTokenCard();
   load();

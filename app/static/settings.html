@@ -35,24 +35,23 @@
     <section class="hero">
       <p class="kicker">TREERING · 设置</p>
       <h1>设置</h1>
-      <p class="hero-meta">模型、访问令牌、主动提问与数据备份，都放在这一页。</p>
+      <p class="hero-meta">模型、访问令牌、主动提问与数据备份，按类别分开设置。</p>
     </section>
 
     <p id="need-token" class="notice" hidden>
       还没有保存访问令牌。在下方「访问令牌」里填入 AUTH_TOKEN 后即可加载设置。
     </p>
 
-    <nav class="settings-toc" aria-label="设置分区">
-      <a href="#sec-token">访问令牌</a>
-      <a href="#sec-models">模型</a>
-      <a href="#sec-roles">角色绑定</a>
-      <a href="#sec-proactive">主动提问</a>
-      <a href="#sec-interface">界面与数据</a>
-      <a href="#sec-appearance">外观</a>
-      <a href="#data-card">备份</a>
+    <nav class="settings-tabs" id="settings-tabs" role="tablist" aria-label="设置分区">
+      <button type="button" class="settings-tab" role="tab" data-settings-tab="token" aria-controls="sec-token">访问令牌</button>
+      <button type="button" class="settings-tab" role="tab" data-settings-tab="models" aria-controls="sec-models">模型</button>
+      <button type="button" class="settings-tab" role="tab" data-settings-tab="roles" aria-controls="sec-roles">角色绑定</button>
+      <button type="button" class="settings-tab" role="tab" data-settings-tab="proactive" aria-controls="sec-proactive">主动提问</button>
+      <button type="button" class="settings-tab" role="tab" data-settings-tab="interface" aria-controls="sec-interface">界面与外观</button>
+      <button type="button" class="settings-tab" role="tab" data-settings-tab="data" aria-controls="data-card">数据备份</button>
     </nav>
 
-    <section class="card" id="sec-token">
+    <section class="card" id="sec-token" data-settings-tab="token">
       <div class="section-head"><h2>访问令牌</h2></div>
       <p class="hint">访问令牌是服务端 <code>.env</code> 里的 <code>AUTH_TOKEN</code>，只保存在当前浏览器，不会随备份导出。第一次使用或换了浏览器时需要填写；首次进入时也会自动弹出引导。</p>
       <div class="token-row">
@@ -64,7 +63,7 @@
       </div>
     </section>
 
-    <section class="card" id="sec-models">
+    <section class="card" id="sec-models" data-settings-tab="models">
       <div class="card-head">
         <div>
           <h2>对话模型</h2>
@@ -75,7 +74,7 @@
       <div id="chat-provider-list" class="provider-list"></div>
     </section>
 
-    <section class="card">
+    <section class="card" id="sec-embedding" data-settings-tab="models">
       <div class="card-head">
         <div>
           <h2>嵌入模型</h2>
@@ -86,7 +85,7 @@
       <div id="embedding-provider-list" class="provider-list"></div>
     </section>
 
-    <section class="card" id="sec-roles">
+    <section class="card" id="sec-roles" data-settings-tab="roles">
       <h2>角色绑定</h2>
       <p class="hint">主对话失败会自动尝试备用对话（按勾选顺序）。嵌入模型决定语义检索与向量维度。</p>
       <div class="roles-grid">
@@ -101,9 +100,13 @@
         <span class="field-label">备用对话模型（可多选，按顺序回退）</span>
         <div id="role-fallbacks" class="check-group"></div>
       </div>
+      <div class="data-actions">
+        <button id="test-chat" type="button">测试主对话</button>
+        <button id="test-embed" type="button">测试嵌入</button>
+      </div>
     </section>
 
-    <section class="card" id="sec-proactive">
+    <section class="card" id="sec-proactive" data-settings-tab="proactive">
       <h2>主动提问</h2>
       <div class="roles-grid">
         <label class="field">触发策略
@@ -120,7 +123,7 @@
       </div>
     </section>
 
-    <section class="card" id="sec-interface">
+    <section class="card" id="sec-interface" data-settings-tab="interface">
       <h2>界面与数据</h2>
       <label class="check-row">
         <input id="confirm-delete-pref" type="checkbox">
@@ -145,7 +148,7 @@
       <p class="hint">0 表示不自动清理；彻底删除始终需要确认。时间线条目按此时区显示年份与「时间待定」。</p>
     </section>
 
-    <section class="card" id="sec-appearance">
+    <section class="card" id="sec-appearance" data-settings-tab="interface">
       <h2>外观</h2>
       <p class="hint">只影响当前浏览器。选「跟随系统」时会随系统深浅色自动切换。</p>
       <div class="theme-options" role="radiogroup" aria-label="外观主题">
@@ -155,7 +158,7 @@
       </div>
     </section>
 
-    <section class="card" id="data-card" data-section="data">
+    <section class="card" id="data-card" data-section="data" data-settings-tab="data">
       <h2>数据导出与导入</h2>
 
       <div class="data-section" id="data-full-section">
@@ -183,12 +186,10 @@
       </div>
     </section>
 
-    <div class="actions save-bar" id="save-bar">
+    <div class="save-fab" id="save-bar">
       <span id="dirty-note" class="dirty-note" role="status" hidden>有未保存的更改</span>
-      <button id="save" type="button" class="primary">保存设置</button>
-      <button id="test-chat" type="button">测试主对话</button>
-      <button id="test-embed" type="button">测试嵌入</button>
       <span id="status" class="status" role="status"></span>
+      <button id="save" type="button" class="primary">保存设置</button>
     </div>
   </main>
 
