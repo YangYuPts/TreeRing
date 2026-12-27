@@ -1422,3 +1422,6 @@ mark.hl {
   .save-fab .dirty-note,
   .save-fab .status:not(:empty) { max-width: 60vw; overflow: hidden; text-overflow: ellipsis; }
 }
+
+.suggestion-actions { display: flex; gap: 8px; flex-shrink: 0; }
+

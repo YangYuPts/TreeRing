@@ -201,6 +201,16 @@
 
 验证：`node --check` 全部静态 JS 通过；`uv run ruff check app tests scripts integrations` 通过；`uv run pytest -q` 137 passed（`tests/test_token_ui.py` 6 条，覆盖设置页令牌卡片、旧令牌 UI 已移除、各页统一顶栏与 hero、首次引导脚本标记、设置/应用/聊天 JS 使用共享令牌层，以及设置页六个分区标签与右下角悬浮保存条）。
 
+## 十一、阶段二：朋友式主动提问与数据驱动话题（2026-12-27）
+
+| 编号 | 决定 | 理由 |
+|---|---|---|
+| D090 | 话题候选数据驱动，不做固定模板库：`app/topics.py` 重写，`suggestions` 合并「未完成追问线索 / AI 归纳主题 / 空白年份 / 实体 / 章节主题 / 关键词」，无数据时给 3 条冷启动种子；新增迁移 `009_topic_suggestions.sql`（`topic_suggestions` 表：name、kind、reason、source、event_ids、status pending/accepted/dismissed、decided_at）。`POST /topics/suggestions/dismiss` 可忽略（规则候选落 dismissed 记录，之后不再出现）。 | 固定 30–50 条模板难贴合个人经历；从真实事件缺口、实体与 AI 归纳里长出的候选才有温度。用户 m05911 明确重点是「给 AI 准确的提示词」。 |
+| D091 | AI 归纳主题：抽取管道末尾（步骤 6）`_suggest_topics` 在未删/未合并事件 ≥3 时（10 分钟节流、pending 建议 <5）调用 `generate_theme_candidates`（`step="topic_suggest"`），让模型从最近事件归纳 3–5 个口语化主题+原因+关联事件，落为 `ai_theme` 建议；被加入话题后自动标 accepted。 | 让话题贴着用户的真实经历长出来，而不是通用目录。 |
+| D092 | 话题状态自动推进：`recompute_status` 按挂载事件数 0→unexplored、1–5→partial、≥6（覆盖度 ≥0.6）→covered，暂停为 paused；`select_next` 打分选主动方向：未完成线索 90 > AI 主题 80 > 未探索/聊到一半话题 75/70（12 小时内问过不再问）> 空白年份 60 > 实体/章节/关键词 40 > 冷启动；提问写 `topic_probes`、更新 `last_probed_at`。 | 让「话题」不只是列表，而是主动提问时真正会用的记忆结构。 |
+| D093 | 提示词改为朋友式：`CHAT_PROMPT` 先接住情绪和具体细节、不用套话、只问一个最自然且带刚听到细节的问题、情绪重先陪伴；`PROACTIVE_PROMPT` 自然化用「开场方向」（来源/方向/原因/事件/空白年份），不提「根据记录」。`/chat/open` 在无待回答问题（resume）时用 `select_next` 选方向传给 `compose_opening`；新增 `POST /chat/proactive` 返回 `{greeting, question, focus, resumed, recorded}`，`record=true` 时写入 `chat_messages`，供 AstrBot 等外部端推送。AstrBot 插件 `_pick_proactive_question` 改为优先调 `/chat/proactive`，失败再回退旧的「时间线提问」逻辑，两边共享同一引擎。 | 避免网页与聊天软件各一套提示词、重复调用模型；用户在聊天软件里也应像朋友一样被温和地引导。 |
+| D094 | 验证：`uv run ruff check app tests scripts integrations` 通过；`uv run pytest -q` 144 passed（新增 `tests/test_topics_stage2.py` 6 条与插件主动提问 1 条）；`node --check` 静态 JS 通过。 | 阶段二收尾保持回归安全。 |
+
 ## 附：本文件维护清单
 
 - [ ] 每次架构变更 → 追加一行，并回改 `PROJECT.md` 对应章节

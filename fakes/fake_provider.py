@@ -80,6 +80,10 @@ class FakeProvider:
             )
         if step == "links":
             return json.dumps({"links": []}, ensure_ascii=False)
+        if step == "topic_suggest":
+            return json.dumps(self._topic_themes(text), ensure_ascii=False)
+        if step == "chat_proactive":
+            return json.dumps(self._chat_proactive(messages), ensure_ascii=False)
         if step == "chat_reply":
             return json.dumps(self._chat_reply(text), ensure_ascii=False)
         if step == "chat_open":
@@ -111,6 +115,67 @@ class FakeProvider:
         if step == "story":
             return json.dumps(self._story(text), ensure_ascii=False)
         return json.dumps({"events": self._events(text)}, ensure_ascii=False)
+
+    def _topic_themes(self, text: str) -> dict:
+        """规则版话题归纳：取前两条事件的标题各生成一个主题建议。"""
+        marker = "下面是他最近记录的事件："
+        if marker not in text:
+            return {"themes": []}
+        payload = text.split(marker, 1)[1].split("\n\n请从", 1)[0].strip()
+        try:
+            events = json.loads(payload)
+        except (TypeError, ValueError):
+            return {"themes": []}
+        themes = []
+        for event in events[:2]:
+            title = str(event.get("title") or "").strip()
+            if not title or not event.get("id"):
+                continue
+            themes.append(
+                {
+                    "name": f"关于「{title[:8]}」",
+                    "reason": f"你记录过「{title}」，可以再聊聊当时的细节。",
+                    "event_ids": [event["id"]],
+                }
+            )
+        return {"themes": themes}
+
+    def _chat_proactive(self, messages: list[dict]) -> dict:
+        """规则版主动开场：按系统给出的开场方向生成一句问候与一个问题。"""
+        kind = name = year = ""
+        for message in messages:
+            content = message.get("content") or ""
+            if "本次开场方向：" not in content:
+                continue
+            for line in content.splitlines():
+                if line.startswith("来源："):
+                    kind = line.split("：", 1)[1].strip()
+                elif line.startswith("方向："):
+                    name = line.split("：", 1)[1].strip()
+                elif line.startswith("空白年份："):
+                    year = line.split("：", 1)[1].replace("年", "").strip()
+        if kind == "cold_start" or (not name and not year):
+            return {
+                "greeting": "好久不见，最近过得怎么样？",
+                "question": {"text": "最近有什么想记下来的事吗？", "target": "story"},
+            }
+        if kind == "time_gap" or year:
+            return {
+                "greeting": "突然想起一件还没记下的事。",
+                "question": {
+                    "text": f"{year or name} 年那阵子，你都在忙些什么？",
+                    "target": "time",
+                },
+            }
+        if kind == "open_thread":
+            return {
+                "greeting": f"突然想起「{name}」。",
+                "question": {"text": f"上次说到「{name}」，后来怎么样了？", "target": "after"},
+            }
+        return {
+            "greeting": f"突然想起「{name}」。",
+            "question": {"text": f"最近总想起「{name}」，愿意和我聊聊吗？", "target": "story"},
+        }
 
     def _story(self, text: str) -> dict:
         """规则版叙事：把时间线逐条改成流水句。"""

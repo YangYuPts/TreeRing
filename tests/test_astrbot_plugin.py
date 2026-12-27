@@ -398,6 +398,29 @@ def test_proactive_send_records_entry_with_idempotency_key(monkeypatch, tmp_path
     assert "什么时候" in payload["content"]
 
 
+def test_pick_proactive_question_prefers_chat_proactive(monkeypatch, tmp_path):
+    module = _load_plugin()
+    calls = []
+    plugin = module.TreeRingPlugin(
+        None, {"token": "t", "proactive_session": "umo", "base_url": "http://x"}
+    )
+
+    async def fake_request(method, path, payload=None, **kwargs):
+        calls.append((method, path, payload))
+        if method == "POST" and path == "/api/v1/chat/proactive":
+            return {
+                "greeting": "突然想起一件事。",
+                "question": {"text": "去年搬家的那天，后来怎么样了？", "target": "after"},
+            }
+        raise AssertionError(f"不应回退到旧路径：{method} {path}")
+
+    plugin._request = fake_request
+    text = asyncio.run(plugin._pick_proactive_question())
+    assert calls == [("POST", "/api/v1/chat/proactive", {"record": False})]
+    assert "突然想起一件事。" in text
+    assert "后来怎么样了" in text
+
+
 def test_decline_word_triggers_backoff(monkeypatch, tmp_path):
     module = _load_plugin()
     state_file = tmp_path / "state.json"

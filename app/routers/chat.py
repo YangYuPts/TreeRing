@@ -12,10 +12,11 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Query, Request
 
 from app import chat_engine
+from app import topics as topics_service
 from app.auth import require_token
 from app.errors import api_error
 from app.ids import uuid7
-from app.schemas.chat import ChatClose, ChatMessage, ChatSay, ChatStart
+from app.schemas.chat import ChatClose, ChatMessage, ChatProactive, ChatSay, ChatStart
 from app.timeutil import now_iso
 from pipeline import followup
 
@@ -395,11 +396,34 @@ def messages(request: Request, limit: int = Query(default=50, ge=1, le=200)) -> 
         return {"messages": [_message_view(row) for row in reversed(rows)]}
 
 
+def _focus_view(focus: dict | None) -> dict | None:
+    if not focus:
+        return None
+    return {
+        "kind": focus.get("kind") or focus.get("source"),
+        "name": focus.get("name"),
+        "reason": focus.get("reason"),
+        "topic_id": focus.get("topic_id"),
+        "event_ids": focus.get("event_ids") or [],
+        "event_title": focus.get("event_title"),
+        "year": focus.get("year"),
+        "source": focus.get("source"),
+    }
+
+
+def _record_focus_probe(db, focus: dict | None, question: dict | None) -> None:
+    if not focus or not focus.get("topic_id") or not question:
+        return
+    with db.write() as conn:
+        topics_service.record_probe(conn, focus["topic_id"], question["text"])
+
+
 @router.post("/open")
 async def opening(request: Request) -> dict:
     """用户重新打开应用时的主动开场；刚聊过则不打扰。
 
-    如果上次的问题还没回答，就接着那个问题问，而不是重新打招呼。
+    如果上次的问题还没回答，就接着那个问题问，而不是重新打招呼；
+    否则按当前最值得聊的方向（未完成线索 / AI 主题 / 话题 / 空白年份）开口。
     """
     db = request.app.state.db
     worker = request.app.state.worker
@@ -413,15 +437,49 @@ async def opening(request: Request) -> dict:
         pending = _pending_question(conn)
         history = _history(conn)
         recent = _recent_events(conn)
+        focus = None if pending is not None else topics_service.select_next(conn)
 
     if pending is not None:
         result = await chat_engine.compose_resume(worker.provider, history, pending)
     else:
-        result = await chat_engine.compose_opening(worker.provider, history, recent)
+        result = await chat_engine.compose_opening(
+            worker.provider, history, recent, focus
+        )
     with db.write() as conn:
         _store_message(conn, "assistant", result["greeting"], result["question"])
+    _record_focus_probe(db, focus, result["question"])
     return {
         "greeting": result["greeting"],
         "question": result["question"],
         "resumed": pending is not None,
+        "focus": _focus_view(focus),
+    }
+
+
+@router.post("/proactive")
+async def proactive(request: Request, payload: ChatProactive | None = None) -> dict:
+    """按当前最值得聊的方向生成一次主动开场（AstrBot 定时触发，或手动调用）。
+
+    record=false 时不写入网页聊天记录，避免外部渠道的主动消息干扰网页会话。
+    """
+    body = payload or ChatProactive()
+    db = request.app.state.db
+    worker = request.app.state.worker
+    with db.read() as conn:
+        history = _history(conn)
+        recent = _recent_events(conn)
+        focus = topics_service.select_next(conn)
+    result = await chat_engine.compose_opening(
+        worker.provider, history, recent, focus
+    )
+    if body.record:
+        with db.write() as conn:
+            _store_message(conn, "assistant", result["greeting"], result["question"])
+    _record_focus_probe(db, focus, result["question"])
+    return {
+        "greeting": result["greeting"],
+        "question": result["question"],
+        "focus": _focus_view(focus),
+        "resumed": False,
+        "recorded": body.record,
     }

@@ -501,7 +501,8 @@ topics  ──< topic_probes >── entries
 |---|---|---|
 | POST | `/chat/say` | 聊天入口：`{content}` 落为 `entries` 并入队抽取，同步返回 AI 回应与至多一个追问 |
 | GET | `/chat/messages` | 对话历史（`?limit=1..200`，默认 50），聊天页加载时用 |
-| POST | `/chat/open` | 打开应用时主动开场：基于最近事件缺口或「后来呢」生成问候 + 一个问题；6 小时内聊过则返回空 |
+| POST | `/chat/open` | 打开应用时主动开场：先用 `topics.select_next` 选出本次方向（未完成线索 / AI 主题 / 未探索话题 / 空白年份 / 冷启动），再生成问候 + 一个问题；6 小时内聊过则返回空；响应带 `focus` |
+| POST | `/chat/proactive` | 供 AstrBot 等外部端调用的主动开场（`{record?}`，默认 true）：同样走 `select_next` 方向 + 朋友式提示词，返回 `{greeting, question, focus, resumed, recorded}`；`record=true` 时写入 `chat_messages`，由调用方负责推送 |
 | POST | `/chat/start` | 传入 `entry_id`，基于该条记录的信息缺口生成追问；无缺口则直接收尾 |
 | POST | `/chat/message` | 回答当前问题（`{session_id, content}`）：内容写入 `entries` 并走抽取管道，返回下一问或收尾 |
 | POST | `/chat/close` | 关闭会话（`{session_id, reason?}`），记录停止原因 |
@@ -556,7 +557,8 @@ topics  ──< topic_probes >── entries
 |---|---|---|
 | GET | `/topics` | 话题列表（含 `event_count`、来源） |
 | GET | `/topics/{id}` | 话题详情与该话题下的事件 |
-| GET | `/topics/suggestions` | 候选话题建议（实体 / 章节主题 / 人生关键词，`?limit=`） |
+| GET | `/topics/suggestions` | 候选话题建议（未完成线索 / AI 归纳主题 / 空白年份 / 实体 / 章节主题 / 关键词 / 冷启动，带 `kind`、`reason`、`event_ids`，`?limit=`） |
+| POST | `/topics/suggestions/dismiss` | 忽略一条建议（`{name}` 或 `{suggestion_id}`），之后不再出现 |
 | POST | `/topics` | 创建话题（`{name, source?, event_ids?}`），同名 409 |
 | POST | `/topics/{id}/attach` | 把一个事件挂到话题（`{event_id}`） |
 
@@ -566,9 +568,11 @@ topics  ──< topic_probes >── entries
   "items": [
     {
       "name": "医院",
+      "kind": "entity",
       "source": "entity",
-      "reason": "人物或地点出现过",
-      "event_count": 3
+      "reason": "提到过「医院」的 3 件事，可以串起来看看",
+      "event_count": 3,
+      "event_ids": ["uuid1", "uuid2", "uuid3"]
     }
   ]
 }
@@ -795,7 +799,9 @@ def get_provider(config) -> AIProvider:
 ### 7.1 触发：聊天式入口 + 记录后追问
 网页首页是**聊天式界面**（`/`，`chat.html`）：用户像和朋友说话一样输入一段经历，`POST /chat/say` 先落一条 `entries` 并异步抽取，同时同步返回一句接话与**至多一个**追问（由 `app/chat_engine.py` 生成）。原时间线页在 `/timeline`。
 
-用户重新打开应用时，`POST /chat/open` 会基于最近事件的缺口、「后来呢」或还没聊过的人生阶段主动开场；如果上次的问题还没回答，则先接着那个问题问（响应 `resumed=true`），而不是重新打招呼；6 小时内聊过则不打扰。
+用户重新打开应用时，`POST /chat/open` 会用 `app/topics.py` 的 `select_next` 选出本次「开场方向」（未完成的追问线索 > AI 归纳主题 > 未探索/聊到一半的话题 > 空白年份 > 实体/章节/关键词 > 冷启动），再以**朋友式提示词**（`PROACTIVE_PROMPT`）生成问候 + 一个问题；如果上次的问题还没回答，则先接着那个问题问（响应 `resumed=true`），而不是重新打招呼；6 小时内聊过则不打扰。
+
+同一套选方向 + 提示词通过 `POST /chat/proactive` 暴露给 AstrBot 插件定时主动提问，网页打开与聊天软件主动消息**共用**一个引擎，不会重复调用模型。
 
 追问只在需要时按需创建：时间线页的「写一件新事」或直接调 `/chat/start` 才会开 followup 会话；worker 抽取完成后**不再**自动建会话，避免首页聊天与时间线两套追问同时调用模型。同一 `entry_id` 同时只保留一个 `status='open'` 的会话（部分唯一索引保证），答完、拒绝或连续短答后关闭，之后才能再开。
 
@@ -854,8 +860,15 @@ def get_provider(config) -> AIProvider:
 - 用户在前端确认后才变 `confirmed`；`rejected` 的提议保留，避免重复提议。
 - 确认与忽略走 `POST /links/{id}/accept|reject`；时间线页只在有 `proposed` 时显示一行「这两件事可能相关」，不做图谱。
 
-### 7.7 话题库（后置）
-- 30–50 条话题模板（`pipeline/templates/`）保留为「主动开场」能力，用于阶段二的 `/topics/suggestions`，与记录后追问并存，不混用。
+### 7.7 话题候选与主动方向（数据驱动，不用模板库）
+- 不再维护 30–50 条固定话题模板；候选全部来自用户数据 + 规则 + AI 归纳：
+  - **未完成线索**（`open_thread`）：最近事件仍有缺口或追问未结束，优先「上次说到 X，后来呢」；
+  - **AI 归纳主题**（`ai_theme`）：抽取后事件数 ≥ 3 时（10 分钟内最多一次）由模型归纳 3–5 个口语化主题，连同关联事件写入 `topic_suggestions`，被采纳或忽略后不再出现；
+  - **空白年份**（`time_gap`）：时间线里缺记录的年份；
+  - 实体 / 章节主题 / 常见人生关键词；没有任何数据时用冷启动种子问题。
+- 话题状态自动推进：挂载 0 件事 `unexplored`，1–5 件 `partial`，≥ 6 件（覆盖度 ≥ 0.6）`covered`；手动暂停为 `paused`。
+- 主动方向打分（`select_next`）：未完成线索 90 > AI 主题 80 > 未探索话题 75 / 聊到一半 70（12 小时内问过的不再问）> 空白年份 60 > 实体/章节/关键词 40 > 冷启动。
+- 提示词原则：像朋友一样先接住情绪和细节，只问一个最自然、且带刚听到细节的问题，不提「根据记录」，不编造，不连珠炮式追问；主动开场同样自然化用方向，不暴露内部评分。
 
 ---
 
@@ -1048,9 +1061,9 @@ services:
 - [x] 叙事打磨（`story_views`）：章节故事生成、指纹缓存、网页章节页
 - [x] 跨故事关联的确认 / 拒绝（时间线轻提示 + `/links` 接口）
 
-- [ ] 管道步骤 4、6（关系建立、话题状态更新）
+- [x] 管道步骤 4、6（关系建立、话题状态更新）
 - [x] 话题 MVP（实体 / 章节主题 / 关键词候选 + 聚合页，无无限层级）
-- [ ] 问题模板库（30–50 条）+ 话题选择算法
+- [x] 话题选择算法（数据驱动候选 + 打分；不采用固定模板库，见 §7.7）
 - [x] `/chat/start` + `/chat/message`（记录后追问，见 §7）+ `/topics/suggestions`
 - [x] `/chat/say` + `/chat/messages` + `/chat/open`（聊天式记录与主动开场）
 - [x] AstrBot 插件：主动提问最小闭环（限频、免打扰、拒绝退避、幂等 key）

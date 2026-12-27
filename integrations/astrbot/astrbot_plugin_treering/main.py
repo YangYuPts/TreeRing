@@ -474,6 +474,21 @@ class TreeRingPlugin(Star):
         await self._record_proactive(question, state["count"])
 
     async def _pick_proactive_question(self) -> str:
+        """优先用 TreeRing 的阶段二方向选择（/chat/proactive），失败回退时间线规则。"""
+        try:
+            data = await self._request(
+                "POST", "/api/v1/chat/proactive", {"record": False}, timeout=8
+            )
+            greeting = str(data.get("greeting") or "").strip()
+            question = data.get("question")
+            text = ""
+            if isinstance(question, dict):
+                text = str(question.get("text") or "").strip()
+            message = "\n".join(part for part in (greeting, text) if part)
+            if message:
+                return message
+        except Exception:  # noqa: BLE001
+            logger.info("chat/proactive 不可用，回退到时间线挑选", exc_info=True)
         try:
             data = await self._request("GET", "/api/v1/timeline?limit=10", timeout=5)
         except Exception:  # noqa: BLE001

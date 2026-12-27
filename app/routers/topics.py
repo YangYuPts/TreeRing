@@ -28,6 +28,11 @@ class TopicAttach(BaseModel):
     event_id: str
 
 
+class SuggestionDismiss(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    suggestion_id: str | None = None
+
+
 @router.get("")
 def list_topics(conn: Annotated[sqlite3.Connection, Depends(read_conn)]) -> dict:
     return {"items": topics_service.list_topics(conn)}
@@ -39,6 +44,19 @@ def suggestions(
     limit: int = Query(default=30, ge=1, le=100),
 ) -> dict:
     return {"items": topics_service.suggestions(conn, limit)}
+
+
+@router.post("/suggestions/dismiss")
+def dismiss_suggestion(payload: SuggestionDismiss, request: Request) -> dict:
+    """忽略一条话题建议：之后不再出现（阶段二 D060）。"""
+    name = (payload.name or "").strip() or None
+    if not name and not payload.suggestion_id:
+        raise api_error(400, "invalid_request", "需要 name 或 suggestion_id")
+    with request.app.state.db.write(immediate=True) as conn:
+        result = topics_service.dismiss_suggestion(conn, name, payload.suggestion_id)
+    if result is None:
+        raise api_error(404, "not_found", "建议不存在")
+    return {"ok": True, **result}
 
 
 @router.post("")

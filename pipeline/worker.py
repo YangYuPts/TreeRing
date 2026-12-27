@@ -77,6 +77,7 @@ class PipelineWorker:
         self.queue: asyncio.Queue[str] = asyncio.Queue()
         self._workers: list[asyncio.Task] = []
         self._poller: asyncio.Task | None = None
+        self._last_topic_suggest: datetime | None = None
 
     def set_provider(self, provider: Any) -> None:
         """设置页保存后热切换 provider，无需重启进程。"""
@@ -272,6 +273,7 @@ class PipelineWorker:
             await self._embed_event(event["id"], event["text"])
         remaining = [event for event in events if event["id"] not in merged_ids]
         await self._propose_links(remaining, {event["id"] for event in remaining})
+        await self._suggest_topics()
         # 追问统一由 /chat/start 触发（D072）：管道不再自动建会话，
         # 否则「写一件新事」弹窗与 Worker 会各建一个，重复调用模型。
         return {
@@ -480,6 +482,40 @@ class PipelineWorker:
                         now,
                     ),
                 )
+
+    async def _suggest_topics(self) -> None:
+        """管道步骤 6：AI 从最近事件归纳话题建议（best-effort，不阻断入库）。
+
+        只在事件够 3 条、待处理 AI 主题不足 5 条时生成，且 10 分钟内最多一次，
+        避免每记一条就调用一次模型。
+        """
+        if self.provider is None or not hasattr(self.provider, "complete"):
+            return
+        try:
+            from app import topics as topics_service
+
+            now = datetime.now(UTC)
+            if self._last_topic_suggest is not None and (
+                now - self._last_topic_suggest < timedelta(minutes=10)
+            ):
+                return
+            with self.db.read() as conn:
+                count = conn.execute(
+                    "SELECT COUNT(*) AS n FROM events"
+                    " WHERE status NOT IN ('deleted', 'merged')"
+                ).fetchone()["n"]
+                if int(count or 0) < 3:
+                    return
+                pending = conn.execute(
+                    "SELECT COUNT(*) AS n FROM topic_suggestions"
+                    " WHERE kind = 'ai_theme' AND status = 'pending'"
+                ).fetchone()["n"]
+            if int(pending or 0) >= 5:
+                return
+            self._last_topic_suggest = now
+            await topics_service.generate_theme_candidates(self.provider, self.db)
+        except Exception:  # noqa: BLE001 - 话题建议失败不影响本次入库
+            log.warning("话题建议生成失败", exc_info=True)
 
     async def _merge_into_context(
         self, entry, new_events: list[dict]
