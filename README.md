@@ -168,6 +168,16 @@ uv run python scripts/reembed_all.py     # 全量重算向量（切换 embedding
 
 > Windows 提示：若 `uv` 报缓存目录无权限，设置 `UV_CACHE_DIR=C:/Users/<you>/Desktop/TreeRing/.uv-cache`；本机 TLS 若经过代理，设置 `UV_SYSTEM_CERTS=1`。更多坑见 [DECISIONS.md](DECISIONS.md) §六。
 
+### 安装为应用（PWA）
+
+网页壳支持安装成独立应用与基础离线能力：
+
+- 浏览器地址栏（Chrome / Edge）会出现「安装 TreeRing」入口，手机浏览器可「添加到主屏幕」；应用图标是绿底年轮，`manifest.webmanifest` 定义名称、主题色与 192/512 图标。
+- `sw.js` 在首次访问后缓存页面外壳与静态资源（聊天、时间线、话题、设置、回收站、章节页、样式、脚本、图标）。断网时这些页面仍能打开并给出提示；**记录、聊天、搜索等数据操作始终走网络 `/api/v1/`，不缓存**，离线时不可用。
+- 断网/恢复时页面右下角会弹出提示（由 `common.js` 统一处理）。
+- Service Worker 需要安全上下文：用 `http://127.0.0.1:8000` 或 HTTPS 访问时生效；通过局域网 `http://192.168.x.x` 访问时浏览器不注册它（属浏览器限制），其他功能不受影响。
+- 缓存策略：页面和静态资源都是**网络优先、失败回退缓存**，联网时会自动取到最新版本并写回缓存，断网时才用缓存；数据接口不缓存。若改了预缓存清单（`SHELL`），请同步修改 `sw.js` 里的 `VERSION` 常量让旧缓存失效。
+
 ## 文档
 
 - [PROJECT.md](PROJECT.md) —— 架构文档：数据模型、API 规格、AI 管道、路线图

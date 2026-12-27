@@ -231,6 +231,22 @@
     init();
   }
 
+  /* ---------- PWA：离线壳与网络状态 ---------- */
+
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+    });
+  }
+
+  window.addEventListener("offline", () => {
+    toast("网络已断开：已缓存的页面仍可打开，记录与查询需要联网", "error", 4200);
+  });
+
+  window.addEventListener("online", () => {
+    toast("网络已恢复");
+  });
+
   window.TR = {
     token,
     saveToken,
