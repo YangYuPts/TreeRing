@@ -944,6 +944,244 @@ function initTokenCard() {
   });
 }
 
+/* ---------- 设置项搜索 ---------- */
+
+const SETTINGS_SEARCH_INDEX = [
+  {
+    tab: "token",
+    target: "#sec-token",
+    title: "访问令牌 AUTH_TOKEN",
+    hint: "填写、保存或清除当前浏览器里的访问令牌",
+    keywords: "访问令牌 令牌 auth token token 认证 登录 密码 key 授权",
+  },
+  {
+    tab: "models",
+    target: "#chat-provider-list",
+    title: "对话模型",
+    hint: "添加、编辑、测试对话模型提供商（DeepSeek 等）",
+    keywords: "对话模型 聊天模型 提供商 provider 模型 base url api key 温度 最大输出 超时 高级参数",
+  },
+  {
+    tab: "models",
+    target: "#embedding-provider-list",
+    title: "嵌入模型",
+    hint: "管理嵌入模型提供商与向量维度",
+    keywords: "嵌入模型 嵌入 embedding 向量 维度 ollama 语义检索",
+  },
+  {
+    tab: "models",
+    target: "#add-chat-provider",
+    title: "添加对话模型",
+    hint: "新增一个对话模型提供商",
+    keywords: "添加 对话模型 provider 新增 添加对话模型",
+  },
+  {
+    tab: "models",
+    target: "#add-embedding-provider",
+    title: "添加嵌入模型",
+    hint: "新增一个嵌入模型提供商",
+    keywords: "添加 嵌入模型 embedding 新增 添加嵌入模型",
+  },
+  {
+    tab: "roles",
+    target: "#role-primary",
+    title: "角色绑定 · 主对话模型",
+    hint: "选择主对话模型",
+    keywords: "角色绑定 主对话模型 主模型 primary 绑定 模型",
+  },
+  {
+    tab: "roles",
+    target: "#role-embedding",
+    title: "角色绑定 · 嵌入模型",
+    hint: "选择用于语义检索与向量维度的嵌入模型",
+    keywords: "角色绑定 嵌入模型 embedding 绑定",
+  },
+  {
+    tab: "roles",
+    target: "#role-fallbacks",
+    title: "角色绑定 · 备用对话模型",
+    hint: "主对话失败时按勾选顺序自动回退",
+    keywords: "备用 回退 备用对话模型 fallback 角色绑定",
+  },
+  {
+    tab: "roles",
+    target: "#test-chat",
+    title: "测试主对话",
+    hint: "验证当前主对话模型是否可用",
+    keywords: "测试 主对话 测试主对话 test chat",
+  },
+  {
+    tab: "roles",
+    target: "#test-embed",
+    title: "测试嵌入",
+    hint: "验证当前嵌入模型是否可用",
+    keywords: "测试 嵌入 test embedding",
+  },
+  {
+    tab: "proactive",
+    target: "#proactive-trigger",
+    title: "主动提问 · 触发策略",
+    hint: "打开页面时 / 每天一次 / 每周一次 / 关闭",
+    keywords: "主动提问 触发策略 主动 触发 trigger 每天 每周 关闭",
+  },
+  {
+    tab: "proactive",
+    target: "#proactive-limit",
+    title: "主动提问 · 每轮最多提问条数",
+    hint: "限制每轮主动提问的数量",
+    keywords: "主动提问 提问条数 条数 limit 数量 每轮",
+  },
+  {
+    tab: "interface",
+    target: "#confirm-delete-pref",
+    title: "界面与数据 · 删除经历前二次确认",
+    hint: "删除经历前是否弹出确认窗口",
+    keywords: "删除 二次确认 确认 弹窗 delete confirm 界面与数据",
+  },
+  {
+    tab: "interface",
+    target: "#timezone",
+    title: "界面与数据 · 时区",
+    hint: "决定年份与季节归属的 IANA 时区",
+    keywords: "时区 timezone 年份 季节 时间 界面与数据",
+  },
+  {
+    tab: "interface",
+    target: "#trash-days",
+    title: "界面与数据 · 回收站保留天数",
+    hint: "删除后保留多少天，0 表示不自动清理",
+    keywords: "回收站 保留天数 保留 天数 清理 trash 过期 界面与数据",
+  },
+  {
+    tab: "interface",
+    target: "#sec-appearance",
+    title: "外观",
+    hint: "跟随系统 / 浅色 / 深色（仅当前浏览器）",
+    keywords: "外观 主题 深色 浅色 跟随系统 暗色 亮色 theme 界面与外观",
+  },
+  {
+    tab: "data",
+    target: "#data-full-section",
+    title: "完整备份（设置 + 数据）",
+    hint: "导出或导入全部设置与记忆数据，可选密码加密",
+    keywords: "完整备份 备份 导出 导入 设置 数据 加密 密码 full backup import export",
+  },
+  {
+    tab: "data",
+    target: "#export-full",
+    title: "导出完整备份",
+    hint: "把全部设置与数据导出为 JSON 备份",
+    keywords: "导出 完整 备份 export full",
+  },
+  {
+    tab: "data",
+    target: "#import-full",
+    title: "导入完整备份",
+    hint: "用备份覆盖当前全部设置与记忆数据",
+    keywords: "导入 完整 备份 import full",
+  },
+  {
+    tab: "data",
+    target: "#data-only-section",
+    title: "仅数据备份",
+    hint: "只导出或导入记忆数据，不含设置与 API Key",
+    keywords: "仅数据 数据 备份 导出 导入 记忆 data backup import export",
+  },
+  {
+    tab: "data",
+    target: "#export-data",
+    title: "仅导出数据",
+    hint: "只导出记忆数据（不含设置与 API Key）",
+    keywords: "导出 数据 export data",
+  },
+  {
+    tab: "data",
+    target: "#import-data",
+    title: "仅导入数据",
+    hint: "只导入记忆数据，模型设置与 API Key 保持不变",
+    keywords: "导入 数据 import data",
+  },
+];
+
+function matchSettingsEntries(query) {
+  const terms = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return SETTINGS_SEARCH_INDEX.slice();
+  return SETTINGS_SEARCH_INDEX.filter((entry) => {
+    const haystack = `${entry.title} ${entry.hint} ${entry.keywords}`.toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+
+function renderSettingsSearch() {
+  const input = $("#settings-search-input");
+  const list = $("#settings-search-results");
+  const stateEl = $("#settings-search-state");
+  if (!input || !list || !stateEl) return;
+  const query = input.value.trim();
+  const matches = matchSettingsEntries(query);
+  list.innerHTML = "";
+  stateEl.textContent = matches.length
+    ? `找到 ${matches.length} 项${query ? "，回车打开第一项" : ""}`
+    : "没有找到相关设置项，换个关键词试试";
+  for (const entry of matches) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "settings-search-result";
+    button.innerHTML =
+      `<span class="title">${escapeHtml(entry.title)}</span>` +
+      `<span class="hint">${escapeHtml(entry.hint)}</span>`;
+    button.addEventListener("click", () => openSettingEntry(entry));
+    li.appendChild(button);
+    list.appendChild(li);
+  }
+}
+
+function openSettingEntry(entry) {
+  const dialog = $("#settings-search-dialog");
+  if (dialog && dialog.open) dialog.close();
+  switchTab(entry.tab, true);
+  const target = document.querySelector(entry.target);
+  if (!target) return;
+  target.scrollIntoView({ block: "center", behavior: "smooth" });
+  target.classList.remove("settings-flash");
+  void target.offsetWidth;
+  target.classList.add("settings-flash");
+  setTimeout(() => target.classList.remove("settings-flash"), 1800);
+  if (/^(INPUT|SELECT|BUTTON|TEXTAREA)$/.test(target.tagName)) {
+    setTimeout(() => target.focus({ preventScroll: true }), 60);
+  }
+}
+
+function openSettingsSearch() {
+  const dialog = $("#settings-search-dialog");
+  const input = $("#settings-search-input");
+  if (!dialog || !input) return;
+  input.value = "";
+  renderSettingsSearch();
+  if (!dialog.open) dialog.showModal();
+  input.focus();
+}
+
+function initSettingsSearch() {
+  const button = document.querySelector('[data-open-search="settings"]');
+  if (button) button.addEventListener("click", openSettingsSearch);
+  const input = $("#settings-search-input");
+  $("#settings-search-close").addEventListener("click", () => {
+    $("#settings-search-dialog").close();
+  });
+  $("#settings-search-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+  });
+  input.addEventListener("input", renderSettingsSearch);
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const first = $("#settings-search-results button");
+    if (first) first.click();
+  });
+}
+
 function escapeHtml(text) {
   return String(text ?? "").replace(/[&<>"']/g, (ch) => ({
     "&": "&amp;",
@@ -1023,5 +1261,6 @@ window.addEventListener("DOMContentLoaded", () => {
   initTabs();
   initThemeRadios();
   initTokenCard();
+  initSettingsSearch();
   load();
 });

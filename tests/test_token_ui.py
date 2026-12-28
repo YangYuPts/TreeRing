@@ -87,6 +87,26 @@ def test_common_first_run_token_setup(client):
     assert "openTokenDialog" in common
 
 
+def test_settings_page_has_own_settings_search(client):
+    html = client.get("/settings").text
+    assert 'data-open-search="settings"' in html
+    assert 'id="settings-search-dialog"' in html
+    assert 'id="settings-search-input"' in html
+    assert 'id="settings-search-results"' in html
+    settings_js = client.get("/static/settings.js").text
+    for marker in (
+        "SETTINGS_SEARCH_INDEX",
+        "initSettingsSearch",
+        "openSettingEntry",
+        "settings-search-dialog",
+    ):
+        assert marker in settings_js, marker
+    common = client.get("/static/common.js").text
+    assert 'dataset.openSearch === "settings"' in common
+    css = client.get("/static/style.css").text
+    assert ".settings-search-result" in css
+
+
 def test_settings_js_uses_shared_token_store(client):
     settings_js = client.get("/static/settings.js").text
     assert "TR.saveToken" in settings_js

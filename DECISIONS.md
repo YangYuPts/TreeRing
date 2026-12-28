@@ -216,6 +216,7 @@
 | 编号 | 决定 | 理由 |
 |---|---|---|
 | D095 | 所有页面右上角导航统一补齐与时间线一致的搜索按钮：`chat/topics/settings/trash/chapter.html` 增加 `data-open-search` 幽灵图标按钮，`common.js` 绑定点击跳转 `/timeline#search`，`app.js` 初始化时识别 `#search` 打开搜索面板并用 `history.replaceState` 清掉 hash；新增 `tests/test_token_ui.py::test_every_page_has_nav_search_button`。 | 用户反馈聊天页、话题页右上角 UI 与其它页面不一致；之前只有时间线有搜索按钮。统一后六个页面右上角完全一致。验证：`pytest -q` 145 passed，`ruff`、`node --check` 通过。 |
+| D096 | 设置页的搜索按钮改为搜索设置项：`settings.html` 的按钮标记 `data-open-search="settings"` 并新增 `#settings-search-dialog`；`common.js` 对 `settings` 值跳过跳转绑定；`settings.js` 新增 `SETTINGS_SEARCH_INDEX`（令牌、模型、角色绑定、主动提问、界面与外观、数据备份共 22 个条目）与 `matchSettingsEntries / renderSettingsSearch / openSettingEntry / openSettingsSearch / initSettingsSearch`，点击结果会切到对应小页、滚到目标并短暂高亮聚焦，回车打开第一项；CSS 补充搜索弹窗与高亮动画。 | 用户在设置页搜索时更合理的是查找设置项而不是跳到时间线搜记忆。新增测试 `test_settings_page_has_own_settings_search`，`pytest -q` 146 passed。 |
 
 ## 附：本文件维护清单
 

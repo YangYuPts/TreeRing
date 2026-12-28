@@ -247,6 +247,7 @@
       button.addEventListener("click", cycleTheme);
     }
     for (const button of document.querySelectorAll("[data-open-search]")) {
+      if (button.dataset.openSearch === "settings") continue;
       button.addEventListener("click", () => {
         location.href = "/timeline#search";
       });

@@ -26,7 +26,7 @@
       <a href="/timeline" title="时间线"><span data-icon="book"></span>时间线</a>
       <a href="/topics" title="话题"><span data-icon="tag"></span>话题</a>
       <a href="/settings" class="active" title="设置"><span data-icon="settings"></span>设置</a>
-      <button type="button" class="ghost icon-btn" data-open-search title="搜索" aria-label="搜索"><span data-icon="search"></span></button>
+      <button type="button" class="ghost icon-btn" data-open-search="settings" title="搜索设置" aria-label="搜索设置"><span data-icon="search"></span></button>
       <a href="/trash" title="回收站"><span data-icon="trash"></span>回收站</a>
       <button type="button" class="ghost icon-btn" data-theme-toggle title="切换外观" aria-label="切换外观"></button>
     </nav>
@@ -304,6 +304,19 @@
       <div class="editor-actions">
         <button id="import-password-cancel" type="button">取消</button>
         <button id="import-password-confirm" type="button" class="primary">解密并导入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-search-dialog" class="editor settings-search-dialog">
+    <form id="settings-search-form" method="dialog">
+      <p class="kicker">TREERING · 设置</p>
+      <h3>搜索设置</h3>
+      <input id="settings-search-input" type="search" placeholder="搜索设置项，例如：令牌、模型、时区、回收站、备份…" autocomplete="off" aria-label="搜索设置项">
+      <p id="settings-search-state" class="hint" role="status"></p>
+      <ul id="settings-search-results" class="settings-search-results"></ul>
+      <div class="editor-actions">
+        <button id="settings-search-close" type="button" class="ghost">关闭</button>
       </div>
     </form>
   </dialog>

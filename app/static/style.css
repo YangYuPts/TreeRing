@@ -102,7 +102,7 @@ main { max-width: 760px; margin: 28px auto 64px; padding: 0 18px; }
   margin-bottom: 22px;
 }
 
-textarea, input[type="text"], input[type="password"], select {
+textarea, input[type="text"], input[type="password"], input[type="search"], select {
   width: 100%;
   padding: 9px 11px;
   border: 1px solid var(--line);
@@ -1425,3 +1425,43 @@ mark.hl {
 
 .suggestion-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
+/* ================= 设置项搜索弹窗 ================= */
+
+.settings-search-dialog { width: min(520px, 92vw); }
+.settings-search-dialog h3 { margin: 0 0 10px; }
+.settings-search-dialog .hint { margin: 8px 0 0; }
+.settings-search-results {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 48vh;
+  overflow: auto;
+}
+.settings-search-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+.settings-search-result:hover,
+.settings-search-result:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg-soft, var(--bg));
+}
+.settings-search-result .title { font-weight: 600; font-size: 14px; }
+.settings-search-result .hint { margin: 0; }
+@keyframes settings-flash {
+  0%, 100% { box-shadow: none; }
+  25%, 75% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+}
+.settings-flash { animation: settings-flash 1.6s ease; border-radius: 10px; }
