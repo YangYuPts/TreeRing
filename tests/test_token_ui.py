@@ -65,6 +65,19 @@ def test_pages_share_topbar_and_hero(client):
         assert 'class="hero' in html, path
 
 
+def test_every_page_has_nav_search_button(client):
+    for path in PAGES:
+        html = client.get(path).text
+        nav = html.split('<header class="topbar">', 1)[1].split("</header>", 1)[0]
+        assert ('id="open-search"' in nav) or ("data-open-search" in nav), path
+        assert '<span data-icon="search">' in nav, path
+        assert nav.count("data-theme-toggle") == 1, path
+    common = client.get("/static/common.js").text
+    assert "/timeline#search" in common
+    app_js = client.get("/static/app.js").text
+    assert 'location.hash === "#search"' in app_js
+
+
 def test_common_first_run_token_setup(client):
     common = client.get("/static/common.js").text
     assert "treering.tokenSetupDone" in common

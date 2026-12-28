@@ -246,6 +246,11 @@
       if (!button.querySelector("svg")) button.innerHTML = icon("theme");
       button.addEventListener("click", cycleTheme);
     }
+    for (const button of document.querySelectorAll("[data-open-search]")) {
+      button.addEventListener("click", () => {
+        location.href = "/timeline#search";
+      });
+    }
     maybeFirstRunTokenSetup();
     // 兼容异步渲染出来的带 data-icon 元素
     const observer = new MutationObserver(() => hydrateIcons());

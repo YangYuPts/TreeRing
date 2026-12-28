@@ -990,6 +990,11 @@ function init() {
     $("search-panel").hidden = false;
     $("search-input").focus();
   });
+  if (location.hash === "#search") {
+    $("search-panel").hidden = false;
+    $("search-input").focus();
+    history.replaceState(null, "", location.pathname + location.search);
+  }
   $("search-close").addEventListener("click", closeSearch);
   $("search-btn").addEventListener("click", runSearch);
   $("search-input").addEventListener("keydown", (event) => {

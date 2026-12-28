@@ -211,10 +211,16 @@
 | D093 | 提示词改为朋友式：`CHAT_PROMPT` 先接住情绪和具体细节、不用套话、只问一个最自然且带刚听到细节的问题、情绪重先陪伴；`PROACTIVE_PROMPT` 自然化用「开场方向」（来源/方向/原因/事件/空白年份），不提「根据记录」。`/chat/open` 在无待回答问题（resume）时用 `select_next` 选方向传给 `compose_opening`；新增 `POST /chat/proactive` 返回 `{greeting, question, focus, resumed, recorded}`，`record=true` 时写入 `chat_messages`，供 AstrBot 等外部端推送。AstrBot 插件 `_pick_proactive_question` 改为优先调 `/chat/proactive`，失败再回退旧的「时间线提问」逻辑，两边共享同一引擎。 | 避免网页与聊天软件各一套提示词、重复调用模型；用户在聊天软件里也应像朋友一样被温和地引导。 |
 | D094 | 验证：`uv run ruff check app tests scripts integrations` 通过；`uv run pytest -q` 144 passed（新增 `tests/test_topics_stage2.py` 6 条与插件主动提问 1 条）；`node --check` 静态 JS 通过。 | 阶段二收尾保持回归安全。 |
 
+## 十二、导航一致性补丁（2026-12-28）
+
+| 编号 | 决定 | 理由 |
+|---|---|---|
+| D095 | 所有页面右上角导航统一补齐与时间线一致的搜索按钮：`chat/topics/settings/trash/chapter.html` 增加 `data-open-search` 幽灵图标按钮，`common.js` 绑定点击跳转 `/timeline#search`，`app.js` 初始化时识别 `#search` 打开搜索面板并用 `history.replaceState` 清掉 hash；新增 `tests/test_token_ui.py::test_every_page_has_nav_search_button`。 | 用户反馈聊天页、话题页右上角 UI 与其它页面不一致；之前只有时间线有搜索按钮。统一后六个页面右上角完全一致。验证：`pytest -q` 145 passed，`ruff`、`node --check` 通过。 |
+
 ## 附：本文件维护清单
 
 - [ ] 每次架构变更 → 追加一行，并回改 `PROJECT.md` 对应章节
 - [ ] 决策被推翻 → 旧行加删除线 + 指向新编号，不删除历史
 - [ ] 新对话开场 → Harness 先读 `PROJECT.md` + 本文件（PROJECT.md §12.4 要求）
 
-*最后更新：2026-12-27**
+*最后更新：2026-12-28**
