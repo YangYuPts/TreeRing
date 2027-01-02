@@ -218,10 +218,16 @@
 | D095 | 所有页面右上角导航统一补齐与时间线一致的搜索按钮：`chat/topics/settings/trash/chapter.html` 增加 `data-open-search` 幽灵图标按钮，`common.js` 绑定点击跳转 `/timeline#search`，`app.js` 初始化时识别 `#search` 打开搜索面板并用 `history.replaceState` 清掉 hash；新增 `tests/test_token_ui.py::test_every_page_has_nav_search_button`。 | 用户反馈聊天页、话题页右上角 UI 与其它页面不一致；之前只有时间线有搜索按钮。统一后六个页面右上角完全一致。验证：`pytest -q` 145 passed，`ruff`、`node --check` 通过。 |
 | D096 | 设置页的搜索按钮改为搜索设置项：`settings.html` 的按钮标记 `data-open-search="settings"` 并新增 `#settings-search-dialog`；`common.js` 对 `settings` 值跳过跳转绑定；`settings.js` 新增 `SETTINGS_SEARCH_INDEX`（令牌、模型、角色绑定、主动提问、界面与外观、数据备份共 22 个条目）与 `matchSettingsEntries / renderSettingsSearch / openSettingEntry / openSettingsSearch / initSettingsSearch`，点击结果会切到对应小页、滚到目标并短暂高亮聚焦，回车打开第一项；CSS 补充搜索弹窗与高亮动画。 | 用户在设置页搜索时更合理的是查找设置项而不是跳到时间线搜记忆。新增测试 `test_settings_page_has_own_settings_search`，`pytest -q` 146 passed。 |
 
+## 十三、文档同步更新（2027-01-02）
+
+| 编号 | 决定 | 理由 |
+|---|---|---|
+| D097 | 按 2026-12-28 前的实现同步文档：`PROJECT.md` 升至 v0.3（技术选型、拓扑、目录树、数据模型补迁移 002–009 的列/表、API 修正检索响应结构与系统端点前缀、管道与 Worker 实况、AstrBot 0.3.0 主动提问走 `/chat/proactive` 共享引擎、前端六页与 PWA、安全/密钥/备份说明、路线图 146 条测试并新增「已知待完善」清单、待决事项注记）；`README.md` 更新当前状态、技术栈、目录、检索、隐私、记录后追问（worker 不再自动建会话）、AstrBot 主动提问并新增「已知限制与待完善」；`deploy/README.md` 与 `deploy/install.sh` 把健康检查从错误的 `/api/v1/health` 改为 `/health`；`deploy/README.md` 更新为设置页配置模型 + SSH 隧道访问；插件 README 主动提问节同步 `/chat/proactive` 优先与回退逻辑；`.env.example` 改为当前变量（`TREERING_KEY_<ID>`、`FAKE_AI` 仅开发、其它设置存 `app_settings`）。 | 文档与实现出现多处漂移（v0.2 仍写 React/Svelte、Docker+Caddy 已交付、检索带上下文等），会把后续协作带偏；顺便修复部署脚本健康检查 URL 必然失败的问题。验证：`uv run ruff check app tests scripts integrations`、`node --check` 与 `uv run pytest -q`（146 passed）。 |
+
 ## 附：本文件维护清单
 
 - [ ] 每次架构变更 → 追加一行，并回改 `PROJECT.md` 对应章节
 - [ ] 决策被推翻 → 旧行加删除线 + 指向新编号，不删除历史
 - [ ] 新对话开场 → Harness 先读 `PROJECT.md` + 本文件（PROJECT.md §12.4 要求）
 
-*最后更新：2026-12-28**
+*最后更新：2027-01-02**

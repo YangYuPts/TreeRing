@@ -55,8 +55,19 @@
 默认关闭。打开 `proactive_enabled`，并把 `proactive_session` 填成要提问的会话 `unified_msg_origin`（例如 `aiocqhttp:FriendMessage:123456789`），插件才会在满足条件时开口：
 
 - 距上次提问 ≥ `proactive_min_gap_hours`（默认 6 小时）；
-- 当天不超过 `proactive_max_per_day` 次（默认 2）；
+- 当天不超过 `proactive_max_per_day` 次（默认 2，范围 1–5）；
 - 不在 `proactive_quiet_start`–`proactive_quiet_end` 免打扰时段（默认 22:00–08:00）；
-- 不在拒绝退避期（`proactive_backoff_hours`，默认 48 小时）。
+- 不在拒绝退避期（`proactive_backoff_hours`，默认 48 小时；你回复「算了 / 不想聊」等拒绝词后进入退避）。
 
-问题来自最近一条时间只记到年/月（或没有时间）的经历，例如「想起你提过『我妈住院』，后来还记得是哪个月吗？」；没有可问的就问「最近过得怎么样」。问题会带幂等 key 写回 TreeRing，不会重复记录。
+闸门状态保存在插件数据目录的 `proactive_state.json`，重启后不会重复开口或丢失退避。
+
+**问题来源（与网页共享同一引擎）**：插件每 10 分钟检查一次；满足条件时优先调用后端
+`POST /api/v1/chat/proactive`（与网页「打开应用」共享方向选择与朋友式提示词，由它决定
+「未完成线索 / AI 归纳主题 / 话题 / 空白年份」等方向，并返回 `{greeting, question, focus}`），
+组合后推到 `proactive_session`，同时传 `record=true` 让它写入对话历史。
+
+- 接口不可用或返回无问题时，回退为读取 `GET /api/v1/timeline` 里时间只记到年/月（或没有时间）的
+  近期事件提问，例如「想起你提过『我妈住院』，后来还记得是哪个月吗？」；再没有可问的就问「最近过得怎么样」。
+- 通过 `/记` 写入或回复问题产生的记录会写入 TreeRing；主动提问触发的写入带幂等 key
+  `proactive:<umo>:<日期>:<序号>`，重试不会重复记录。
+- 只对配置的 `proactive_session` 生效，未配置则永不主动提问。

@@ -79,7 +79,7 @@ sudo systemctl restart treering
 sleep 2
 
 echo "==> 健康检查"
-if curl -fsS "http://127.0.0.1:8000/api/v1/health" >/dev/null 2>&1; then
+if curl -fsS "http://127.0.0.1:8000/health" >/dev/null 2>&1; then
   echo "服务已启动。"
 else
   echo "服务没有响应，查看日志：sudo journalctl -u treering -n 80 --no-pager" >&2
@@ -94,9 +94,11 @@ cat <<EOF
   systemd：sudo systemctl status treering
   AUTH_TOKEN=${TOKEN}
 
-下一步（可选）：
+下一步：
   1. 装 embedding 模型：curl -fsSL https://ollama.com/install.sh | sh
      ollama pull qwen3-embedding:0.6b
-  2. 打开 http://<服务器地址>:8000/settings 配置模型（DeepSeek Key、embedding 模型）
+  2. 服务只监听 127.0.0.1:8000。本机先建 SSH 隧道：
+       ssh -L 8000:127.0.0.1:8000 <用户>@<服务器地址>
+     再打开 http://127.0.0.1:8000/settings 配置对话与 embedding 模型（Key 会写回 .env）
   3. 把 AUTH_TOKEN 填到 AstrBot 插件配置的 token 字段
 EOF

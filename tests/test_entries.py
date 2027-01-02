@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 
 import pytest
 
@@ -37,7 +38,9 @@ def test_post_entry_creates_event_and_timeline(client):
     timeline = client.get("/api/v1/timeline", headers=HEADERS).json()
     titles = [item["title"] for item in timeline["items"]]
     assert any("妈" in title or "医院" in title for title in titles)
-    assert timeline["items"][0]["start_time"].startswith("2024-12-31T16:00:00")
+    # FakeProvider 把「去年」解析为 now.year-1 年的年初（+08:00），转 UTC 落在再前一年的 12-31 16:00
+    expected = f"{datetime.now(UTC).year - 2}-12-31T16:00:00"
+    assert timeline["items"][0]["start_time"].startswith(expected)
 
 
 def test_entries_require_auth(client):

@@ -1,6 +1,6 @@
-# 人生时间线记录系统 — 开发文档 v0.2
+# 人生时间线记录系统 — 开发文档 v0.3
 
-> 变更说明：v0.2 在 v0.1 基础上纳入以下决策——完全使用 DeepSeek Harness 开发；开发顺序调整为后端 + AstrBot 插件优先；README 采用维护者模式；Embedding 选型定为 Qwen3-Embedding-8B GGUF Q4_K_M；新增“假 AI 先行”开发策略；AstrBot 优先级提前；导出功能不列为需求。
+> 变更说明：v0.3（2027-01-02）按仓库实际实现同步——阶段零、阶段一、阶段二主体与阶段三 PWA 已完成；补齐多提供商设置（OpenAI 兼容 / Anthropic / Gemini / Ollama / Fake，主对话 + 多级回退 + embedding）、用户数据导出导入（仅数据 / 完整备份 + 可选加密）、回收站、关联确认、话题与朋友式主动提问、聊天式首页、叙事章节与故事打磨、访问令牌迁入设置与各页视觉统一等实现说明；更新实际目录结构、表结构（迁移 002–009）、API 与路线图，并列出待完善项。v0.2 曾决定：完全使用 DeepSeek Harness 开发；后端 + AstrBot 插件优先；README 采用维护者模式；Embedding 选型定为 Qwen3-Embedding-8B GGUF Q4_K_M；假 AI 先行。
 
 ---
 
@@ -20,7 +20,7 @@ AGPL-3.0。保证衍生服务开源，与自托管/隐私价值观一致。
 ### 1.4 隐私承诺
 - 默认本地优先：不配置云端 AI 时不向任何外部服务发送数据。
 - 数据出网透明：README 与 UI 显式标注哪些数据会发送至 AI 提供商。
-- API 密钥仅存于环境变量 / `secrets.env`，永不入库、不入仓。
+- API 密钥只存于服务器 `.env`（`TREERING_KEY_<ID>` / `AI_API_KEY`），由设置页写入或手动配置；永不入库、不入仓；只有**加密的完整备份**才会带出密钥。
 
 ### 1.5 维护者模式
 本项目首先为维护者本人使用而开发，路线图以维护者的实际使用为准。Issue 与 PR 欢迎，但不承诺响应时间与合并。README 第一天即写明此立场。
@@ -62,11 +62,11 @@ LLM 调用耗时秒级到数十秒。提交记录后 API 立即返回 202，后�
 |---|---|---|
 | 后端框架 | Python 3.12 + FastAPI | AI 生态成熟，异步原生支持，自托管部署简单 |
 | 数据库 | SQLite（WAL 模式）+ sqlite-vec | 单文件零运维，进程内嵌无额外内存开销，向量检索原生支持 |
-| 异步任务 | 进程内 asyncio 队列（MVP）→ 可升级为 arq/Redis | 个人规模无需重型队列，先简单后扩展 |
-| AI 接入 | 抽象为可替换层，兼容 OpenAI 接口 + Ollama | 默认本地模型，云端 API 为可选项 |
-| Embedding | Qwen3-Embedding-8B GGUF Q4_K_M，独立部署于 8GB RTX 3060 Ti | 详见第 6.5 节与 DECISIONS.md |
-| 部署 | Docker Compose + Caddy 反向代理 | 一键部署，HTTPS 自动签发 |
-| 网页前端 | 轻量框架（React/Svelte）+ PWA | 零安装成本，迭代最快，鸿蒙混合开发跳板 |
+| 异步任务 | SQLite 持久化 `pipeline_jobs` + 进程内唤醒 + 后台轮询 | 任务重启后可恢复、失败可退避重试，个人规模无需 Redis |
+| AI 接入 | 可替换 provider 组合：OpenAI 兼容（DeepSeek/OpenAI/Moonshot/百炼/智谱/硅基流动/OpenRouter/Groq/xAI/Mistral/LM Studio/自定义）、Anthropic 原生、Gemini 原生、Ollama 原生，以及开发用 Fake；主对话 + 多级回退对话 + embedding | 设置页增删改即时生效，切换地址/模型无需重启 |
+| Embedding | 开发期本机 Ollama `qwen3-embedding:0.6b`（1024 维）；目标 Qwen3-Embedding-8B（4096 维，独立部署） | 详见第 6.5 节与 DECISIONS.md |
+| 部署 | `deploy/install.sh` + systemd + uvicorn（默认 `127.0.0.1:8000`）；Docker Compose / Caddy HTTPS 反代尚未落地 | 先满足单机自托管；容器与反代待部署阶段补 |
+| 网页前端 | 原生 HTML + CSS + 原生 JS，零构建；`common.js` 共享层 + PWA（manifest、service worker） | 零安装成本、迭代最快，作为鸿蒙混合开发跳板 |
 | 鸿蒙前端 | ArkTS 原生 或 Taro on Harmony | 先验证 Web 版再决定路线 |
 | AstrBot | Python 插件（Star），调后端 REST API | 平级消费者，独立进程 |
 | 开发工具 | DeepSeek Harness（全程） | 插件化心智模型与 AstrBot 同构；接入路径现成 |
@@ -76,77 +76,49 @@ LLM 调用耗时秒级到数十秒。提交记录后 API 立即返回 202，后�
 ```
 ┌─────────────┐  ┌─────────────┐  ┌─────────────┐
 │   网页版     │  │   鸿蒙版     │  │ AstrBot插件  │
-│  (PWA)      │  │  (ArkTS)    │  │  (Python)   │
+│  (PWA)      │  │  (未开始)    │  │  (Python)   │
 └──────┬──────┘  └──────┬──────┘  └──────┬──────┘
-       │                │                │
        └────────────────┼────────────────┘
-                        │ HTTPS / REST JSON
+                        │ REST JSON（HTTPS 反代待部署；本地/同机为 127.0.0.1:8000）
                         ▼
+              ┌──────────────────┐        ┌──────────────────────────────┐
+              │  FastAPI 后端     │───────▶│ 对话 AI：云端（DeepSeek 等）  │
+              │  ├─ API 层        │        │ 或本机 Ollama / LM Studio     │
+              │  ├─ 管道 Worker   │        ├──────────────────────────────┤
+              │  └─ AI 管道       │───────▶│ 嵌入：本机 Ollama             │
+              └────────┬─────────┘        │ qwen3-embedding:0.6b（1024）  │
+                       ▼                  └──────────────────────────────┘
               ┌──────────────────┐
-              │  Caddy 反向代理   │
-              └────────┬─────────┘
-                       ▼
-              ┌──────────────────┐        ┌─────────────────────┐
-              │  FastAPI 后端     │───────▶│ Embedding 服务       │
-              │  ├─ API 层        │ OpenAI │ Qwen3-Embedding-8B  │
-              │  ├─ 异步 Worker   │ 兼容   │ (独立 8GB 3060 Ti)  │
-              │  └─ AI 管道       │ 端点   └─────────────────────┘
-              └────────┬─────────┘
-                       ▼
-              ┌──────────────────┐
-              │ SQLite + vec     │
-              │  (数据目录挂载)   │
+              │ SQLite + sqlite-vec│
               └──────────────────┘
 ```
 
 ### 3.3 目录结构
 
 ```
-lifelog/
+TreeRing/
+├── PROJECT.md / DECISIONS.md / README.md / LICENSE   # 文档均在仓库根目录（无 docs/ 目录）
+├── pyproject.toml / uv.lock / .env.example
 ├── app/
-│   ├── main.py              # FastAPI 入口
-│   ├── config.py            # 环境变量与配置
-│   ├── auth.py              # Token 认证中间件
-│   ├── deps.py              # 依赖注入
-│   ├── routers/
-│   │   ├── entries.py       # 记录相关端点
-│   │   ├── events.py        # 事件相关端点
-│   │   ├── timeline.py      # 时间线端点
-│   │   ├── chat.py          # 对话式交互端点
-│   │   ├── topics.py        # 主动提问建议端点
-│   │   └── search.py        # 检索端点
-│   └── schemas/             # Pydantic 模型
-├── pipeline/
-│   ├── worker.py            # 异步任务队列与 Worker
-│   ├── extractor.py         # 事件/实体抽取
-│   ├── time_parser.py       # 相对时间解析
-│   ├── embedder.py          # 向量化（可全量重算）
-│   └── topic_engine.py      # 主动提问引擎
-├── models/
-│   ├── db.py                # 数据库连接与 schema
-│   ├── migrations/          # schema 版本迁移
-│   └── vector.py            # sqlite-vec 虚拟表管理
-├── ai/
-│   ├── provider.py          # AI 提供商抽象层
-│   ├── openai_compat.py     # OpenAI 兼容接口实现
-│   └── ollama.py            # Ollama 本地模型实现
-├── fakes/                   # 假 AI 实现（开发期用）
-│   ├── fake_provider.py     # 固定问题脚本替代真 LLM
-│   └── fixtures/            # 录制样本（输入/输出）
-├── scripts/
-│   ├── reembed_all.py       # 全量重算 embedding
-│   └── smoke_vec.py         # sqlite-vec 冒烟测试
-├── tests/
-├── docs/
-│   ├── PROJECT.md           # 本文档
-│   └── DECISIONS.md         # 架构决策记录
-├── data/                    # SQLite 文件（gitignore）
-├── .env.example
-├── docker-compose.yml
-├── Dockerfile
-├── pyproject.toml
-├── README.md
-└── LICENSE
+│   ├── main.py config.py auth.py errors.py ids.py dbaccess.py attempt_limit.py
+│   ├── settings_store.py vendors.py model_listing.py models_catalog.py
+│   ├── chapters.py chat_engine.py topics.py story.py trash.py timeutil.py
+│   ├── backup_crypto.py data_transfer.py reembed.py
+│   ├── routers/   entries events timeline chat topics search links trash
+│   │              settings data tasks meta chapters health
+│   ├── schemas/   entries events chat search
+│   └── static/    index.html app.js style.css common.js
+│                  chat.* topics.* settings.* trash.* chapter.*
+│                  manifest.webmanifest sw.js icons/icon-192.png icon-512.png
+├── pipeline/      worker.py extractor.py followup.py links.py merge.py
+├── ai/            bundle.py openai_compat.py anthropic.py gemini.py ollama.py
+├── fakes/         fake_provider.py   # fixtures/ 录制样本尚未建立（待完善）
+├── models/        db.py vector.py migrations/001_init.sql … 009_topic_suggestions.sql
+├── scripts/       reembed_all.py smoke_vec.py pack_astrbot_plugin.py
+├── integrations/astrbot/astrbot_plugin_treering/   # AstrBot v4 插件 0.3.0
+├── deploy/        install.sh README.md treering.service
+├── tests/         26 个测试文件、146 条测试（2027-01-02）
+└── data/          SQLite 文件与 backups/（gitignore）
 ```
 
 ---
@@ -161,6 +133,10 @@ lifelog/
 - 「章节」分两种：`period`（时期，如「2024 年冬」）与 `theme`（主题，如「家庭」「健康」「职业」），事件可同时归属两者。
 - 所有表使用全局唯一 ID（UUID v7，按时间有序，利于索引）。
 - 向量表视为可丢弃缓存（P7）。
+- 删除为软删除：`entries` / `events` 带 `deleted_at`，进回收站，保留期内可恢复或到期物理删除。
+- 写入幂等：`entries.idempotency_key`（唯一部分索引）；任务状态持久化在 `pipeline_jobs`，重启后自动重跑，失败按指数退避重试。
+- 读写分离：所有写操作用同一条写连接串行执行（`BEGIN IMMEDIATE`），读请求使用独立只读连接（`app/dbaccess.py`）。
+- 用户设置（非敏感）存 `app_settings`，密钥只存 `.env`（`TREERING_KEY_<ID>` / `AI_API_KEY`）；向量缓存元信息（模型名、维度）存 `vec_meta`。
 
 ### 4.2 表结构
 
@@ -173,10 +149,14 @@ CREATE TABLE entries (
     source_channel TEXT NOT NULL,            -- 'web' | 'harmony' | 'astrbot'
     session_id    TEXT,                      -- 所属对话会话
     device_id     TEXT,                      -- 客户端标识（可选）
-    metadata      JSON                       -- 扩展字段（端侧信息等）
+    metadata      JSON,                      -- 扩展字段（端侧信息等）
+    deleted_at    TEXT,                      -- 回收站（002）；非空表示已软删除
+    idempotency_key TEXT                     -- 客户端去重键（007）
 );
 CREATE INDEX idx_entries_created ON entries(created_at);
 CREATE INDEX idx_entries_session ON entries(session_id);
+CREATE UNIQUE INDEX idx_entries_idempotency
+    ON entries(idempotency_key) WHERE idempotency_key IS NOT NULL;
 ```
 
 #### events — 结构化事件
@@ -196,10 +176,12 @@ CREATE TABLE events (
     confidence    REAL,                      -- AI 抽取置信度 0-1
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
-    revision      INTEGER NOT NULL DEFAULT 1
+    revision      INTEGER NOT NULL DEFAULT 1,
+    deleted_at    TEXT                       -- 回收站（005）
 );
 CREATE INDEX idx_events_start ON events(start_time);
 CREATE INDEX idx_events_status ON events(status);
+CREATE INDEX idx_events_deleted ON events(deleted_at);
 ```
 
 #### event_revisions — 事件修正历史（P3）
@@ -259,11 +241,13 @@ CREATE TABLE timeline_links (
     confidence    REAL,
     status        TEXT NOT NULL DEFAULT 'proposed',  -- 'proposed' | 'confirmed' | 'rejected'
     created_by    TEXT NOT NULL DEFAULT 'ai',        -- 'ai' | 'user'
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    decided_at    TEXT                       -- 用户确认/拒绝的时间（008）
 );
 CREATE INDEX idx_links_from ON timeline_links(from_event_id);
 CREATE INDEX idx_links_to ON timeline_links(to_event_id);
 CREATE INDEX idx_links_status ON timeline_links(status);
+CREATE INDEX idx_links_created ON timeline_links(created_at);
 ```
 
 #### topics — 话题图谱（主动提问引擎用）
@@ -276,7 +260,8 @@ CREATE TABLE topics (
                   -- 'unexplored' | 'partial' | 'covered' | 'paused'
     coverage_score REAL DEFAULT 0,           -- 0-1，覆盖度估算
     last_probed_at TEXT,                     -- 上次被提问时间
-    metadata      JSON
+    metadata      JSON,
+    created_at    TEXT                       -- 008 补列
 );
 ```
 
@@ -305,7 +290,8 @@ CREATE TABLE chapters (
     summary       TEXT,
     coverage_score REAL DEFAULT 0,           -- 0-1，章节覆盖度估算
     status        TEXT NOT NULL DEFAULT 'active',  -- 'active' | 'archived'
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT                       -- 007；用于故事指纹
 );
 CREATE INDEX idx_chapters_kind ON chapters(kind);
 ```
@@ -343,12 +329,77 @@ CREATE TABLE followup_sessions (
     event_ids     TEXT,                      -- JSON，本次追问围绕的事件
     questions     TEXT NOT NULL,             -- JSON 数组 [{text, target}]
     asked_count   INTEGER NOT NULL DEFAULT 0,
+    short_answers INTEGER NOT NULL DEFAULT 0, -- 连续短答计数（004）
     status        TEXT NOT NULL DEFAULT 'open',   -- 'open' | 'closed' | 'dismissed'
     stop_reason   TEXT,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL
 );
 CREATE INDEX idx_followups_entry ON followup_sessions(entry_id);
+-- 一个 entry 同时只允许一个 open 会话（008）
+CREATE UNIQUE INDEX idx_followup_open_entry
+    ON followup_sessions(entry_id) WHERE status = 'open';
+```
+
+#### 阶段零至阶段二新增表（迁移 002–009）
+```sql
+-- 002 pipeline_failures：失败日志（人工排查用）
+CREATE TABLE pipeline_failures (
+    id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, stage TEXT, error TEXT NOT NULL,
+    created_at TEXT NOT NULL, retried_at TEXT, retry_count INTEGER NOT NULL DEFAULT 0
+);
+
+-- 003 app_settings：非敏感设置（value 为 JSON）：providers / roles / ui / trash / proactive
+CREATE TABLE app_settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+
+-- 006 chat_messages：聊天式首页的历史对话（entries 仍是唯一事实来源）
+CREATE TABLE chat_messages (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    question TEXT,              -- 助手追问的 JSON：{"text","target"}
+    entry_id TEXT,              -- 用户消息对应的 entry
+    created_at TEXT NOT NULL
+);
+
+-- 007 pipeline_jobs：持久化任务（重启可恢复、可退避重试）
+CREATE TABLE pipeline_jobs (
+    id TEXT PRIMARY KEY, entry_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',   -- queued | running | done | failed
+    attempts INTEGER NOT NULL DEFAULT 0, next_retry_at TEXT, last_error TEXT,
+    events_created INTEGER NOT NULL DEFAULT 0, entities_created INTEGER NOT NULL DEFAULT 0,
+    merged_count INTEGER NOT NULL DEFAULT 0, followup_id TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+
+-- 007 vec_meta：向量缓存对应的模型名与维度（换模型即使同维度也触发重建）
+CREATE TABLE vec_meta (
+    kind TEXT PRIMARY KEY, model TEXT, dim INTEGER, indexed_at TEXT
+);
+
+-- 008 topic_events：话题与事件的聚合关系（只做聚合与浏览，不改写事件）
+CREATE TABLE topic_events (
+    topic_id TEXT NOT NULL REFERENCES topics(id),
+    event_id TEXT NOT NULL REFERENCES events(id),
+    source TEXT NOT NULL DEFAULT 'user',     -- 'user' | 'suggestion'
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (topic_id, event_id)
+);
+
+-- 009 topic_suggestions：AI 归纳主题与用户忽略过的建议（规则候选实时计算，不落库）
+CREATE TABLE topic_suggestions (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'ai_theme',   -- 'ai_theme' | 'open_thread' | 'time_gap' | 'dismissed'
+    reason TEXT,
+    source TEXT NOT NULL DEFAULT 'ai',
+    event_ids TEXT,                          -- JSON 数组
+    status TEXT NOT NULL DEFAULT 'pending',  -- 'pending' | 'accepted' | 'dismissed'
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
 ```
 
 #### vec_entries / vec_events — 向量虚拟表（sqlite-vec）
@@ -363,7 +414,7 @@ CREATE VIRTUAL TABLE vec_events USING vec0(
     embedding FLOAT[4096]
 );
 ```
-维度由配置项 `EMBED_DIM` 控制，建表 SQL 由程序生成。切换模型时必须先删除并重建虚拟表，再运行 `scripts/reembed_all.py`（P7）。
+维度由设置页中 embedding 提供商的维度（或旧配置 `EMBED_DIM`）控制，建表 SQL 由程序生成；`vec_meta` 记录当前模型名与维度。模型或维度变化时，保存设置/启动会自动重建虚拟表并标记待重算，再运行 `scripts/reembed_all.py` 全量重算（`--status` 只查看状态）（P7）。开发期使用 `qwen3-embedding:0.6b`（1024 维），上线前切换为 8B（4096 维，见 §6.5）。
 
 ### 4.3 实体关系图（文字版）
 
@@ -384,12 +435,13 @@ topics  ──< topic_probes >── entries
 ## 5. 后端 API 规格
 
 ### 5.1 通用约定
-- 基础路径：`/api/v1`
+- 基础路径：`/api/v1`（例外：健康检查 `GET /health`、`GET /healthz` 无前缀且免认证；静态页面与 `/manifest.webmanifest`、`/sw.js` 在根路径）
 - 认证：`Authorization: Bearer <token>`（长期 token，存于 `.env`）
 - 请求/响应：`application/json; charset=utf-8`
 - 时间格式：ISO 8601（`2026-12-03T10:00:00+08:00`）
 - 错误响应：`{ "error": { "code": "...", "message": "..." } }`
 - 异步操作返回 `202 Accepted` + 任务 ID
+- 幂等：`POST /entries` 支持请求体 `idempotency_key` 或请求头 `Idempotency-Key`（最长 128 字符）
 
 ### 5.2 端点清单
 
@@ -423,9 +475,10 @@ topics  ──< topic_probes >── entries
 | GET | `/events` | 列表（`?start_after=&start_before=&entity_id=&status=`） |
 | GET | `/events/{id}` | 详情，含来源条目、关联实体、修正历史 |
 | PATCH | `/events/{id}` | 用户修正（触发 revision 快照） |
-| POST | `/events/{id}/merge` | 合并重复事件 |
 | GET | `/events/{id}/context` | 前后相邻事件（上下文回放） |
 | DELETE | `/events/{id}` | 删除事件（软删除进入回收站；保留期内可恢复，到期物理删除） |
+
+> 重复事件的合并由追问/回答合并流程自动完成（`pipeline/merge.py`，被吸收的事件置为 `status='merged'`），当前没有 `POST /events/{id}/merge` 路由。
 
 **PATCH /events/{id} 请求体**（部分字段）
 ```json
@@ -581,34 +634,44 @@ topics  ──< topic_probes >── entries
 #### 检索（search）
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/search/semantic` | 语义检索（`{ "query": "...", "limit": 10 }`） |
-| GET | `/search/keyword` | 关键词检索（`?q=`） |
+| POST | `/search/semantic` | 语义检索（`{"query","limit":10,"scope":"both"\|"entries"\|"events"}`） |
+| POST | `/search/keyword` | 关键词检索（`{"query","limit":20}`），`LIKE` 兜底 |
 
 **POST /search/semantic 响应**
 ```json
 {
-  "results": [
+  "query": "住院那段日子",
+  "items": [
     {
-      "event_id": "uuid",
+      "kind": "event",
+      "id": "uuid",
       "title": "母亲住院",
-      "score": 0.87,
-      "context": {
-        "before": { "event_id": "...", "title": "..." },
-        "after": { "event_id": "...", "title": "..." }
-      }
+      "description": "每天下班去医院陪护",
+      "start_time": "2024-12-20T00:00:00+00:00",
+      "end_time": null,
+      "time_precision": "month",
+      "distance": 0.12
+    },
+    {
+      "kind": "entry",
+      "id": "uuid",
+      "content": "去年冬天我妈住院……",
+      "source_channel": "web",
+      "created_at": "2024-12-20T12:00:00+00:00",
+      "distance": 0.18
     }
   ]
 }
 ```
-检索结果以“事件 + 上下文”回放形态返回（P6）。
+`kind` 为 `entry`（原始记录）或 `event`（结构化事件），按 cosine 距离升序；已删除/已合并的事件与已删除的 entry 不参与。**待完善**：结果暂不带前后文“上下文回放”字段（单事件的相邻事件可用 `GET /events/{id}/context`），路线图阶段一的该验收项尚未完成。
 
 #### 系统
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | 健康检查（无需认证） |
-| GET | `/meta` | 版本、配置状态（AI 提供商、embedding 模型与维度、时区、向量缓存状态） |
-| GET | `/tasks/{task_id}` | 任务状态（持久化在 `pipeline_jobs`，进程重启后仍可查） |
-| POST | `/tasks/{id}/retry` | 重试失败任务（重置退避计时并重新入队） |
+| GET | `/health`、`/healthz` | 健康检查（**无 `/api/v1` 前缀、无需认证**；返回 `{status,name,version}`） |
+| GET | `/api/v1/meta` | 版本、配置状态（AI 提供商、embedding 模型与维度、时区、向量缓存状态） |
+| GET | `/api/v1/tasks/{task_id}` | 任务状态（持久化在 `pipeline_jobs`，进程重启后仍可查） |
+| POST | `/api/v1/tasks/{id}/retry` | 重试失败任务（重置退避计时并重新入队） |
 
 #### 设置（settings）
 | 方法 | 路径 | 说明 |
@@ -652,7 +715,7 @@ topics  ──< topic_probes >── entries
   ],
   "roles": { "chat_primary": "deepseek-main", "chat_fallbacks": [], "embedding": "qwen-emb" },
   "proactive": { "trigger": "on_open", "limit": 1 },
-  "ui": { "confirm_delete": true },
+  "ui": { "confirm_delete": true, "timezone": "Asia/Shanghai" },
   "trash": { "retention_days": 30 }
 }
 ```
@@ -679,18 +742,22 @@ topics  ──< topic_probes >── entries
 
 ### 6.1 管道流程
 
-新 `entry` 提交后，异步 Worker 按以下步骤处理：
+新 `entry` 提交后，异步 Worker 以持久化任务（`pipeline_jobs`）处理：
 
 ```
-entry 入队
-  → [1] 时间解析（time_parser）
-  → [2] 事件抽取（extractor）
-  → [3] 实体识别与链接
-  → [4] 关系建立（timeline_links）
-  → [5] 向量化（embedder）
-  → [6] 话题状态更新（topic_engine）
-  → 完成，写入 events / entities / links / vec_*
+entry 入队（job: queued）
+  → [1]+[2] 时间解析 + 事件抽取（extractor 一次调用产出事件与实体；时间提示由规则解析给出）
+  → [3] 实体识别与链接（按名称 + 别名匹配已有实体，必要时新建，写 event_entities）
+  → 单事务写入：events / event_entries / entities / event_entities / event_chapters（章节归属）
+  → 事务提交后按序派生（失败会让任务重试，均幂等）：
+       · 追问回答合并（仅追问会话的回答；见 §7.4）
+       · [5] 向量化（vec_entries / vec_events）
+       · [4] 关系提议（_propose_links → timeline_links，status='proposed'）
+       · [6] 话题状态更新 + AI 主题建议（节流）
+  → job: done（失败写 last_error 并按退避重试，5 次后 failed）
 ```
+
+> 说明：Worker 抽取完成后**不会**自动创建 followup 会话（D074）；追问只能由时间线「写一件新事」弹窗（`/chat/start`）或聊天入口 `/chat/say` 按需产生。
 
 ### 6.2 各步骤规格
 
@@ -711,65 +778,52 @@ entry 入队
 - 约束：实体消歧需谨慎，置信度低的关联标记为待确认（metadata 中记录）。
 
 **[4] 关系建立**
-- 处理：与近期事件比较，识别因果关系（“因为 A 所以 B”）、时序关系、主题关联，写入 `timeline_links`。
-- 约束：只建立高置信度关系（`confidence >= 0.7`），低置信度不入库，避免噪声。
+- 处理：`pipeline/links.py` 在在库事件中取近期事件作为候选，让模型识别 `caused`（因果）、`precedes`（先后）、`part_of`（从属）、`contrast`（对照）、`related`（主题相关），写入 `timeline_links`，带 `evidence`（引用原话）与 `status='proposed'`、`created_by='ai'`。
+- 约束：只入库 `confidence >= 0.5`（`MIN_CONFIDENCE`）；同一 `(from, to, relation)` 已存在（含用户已拒绝的）时不再提议；用户通过 `/links/{id}/accept|reject` 确认或拒绝（见 §7.6），时间线只显示 `proposed` 的轻提示。
 
 **[5] 向量化**
 - 处理：对 `entry.content` 和每个 `event` 的 `title + description` 生成 embedding，写入 `vec_entries` / `vec_events`。
-- 模型：Qwen3-Embedding-8B GGUF Q4_K_M，通过 OpenAI 兼容端点调用（详见 6.5）。
+- 模型：由设置页「角色绑定 → 嵌入模型」决定（开发期本机 Ollama `qwen3-embedding:0.6b`，1024 维；目标 Qwen3-Embedding-8B，4096 维，见 6.5）。
 - 幂等要求：同一文本重复生成应得到可复现结果；支持按 ID 覆盖写入。
 
 **[6] 话题状态更新**
-- 处理：根据新抽取的事件，更新相关 `topics` 的 `coverage_score` 和 `status`。
+- 处理：根据挂载事件数重算话题状态（0 件 `unexplored`、1–5 件 `partial`、≥6 件且覆盖度 ≥0.6 `covered`、手动暂停 `paused`），并写入 `topic_probes`/`last_probed_at`（由主动提问链路触发）。
+- AI 主题建议：未删除/未合并事件 ≥ 3 时（10 分钟内最多一次、pending 建议 < 5 时），调模型归纳 3–5 个口语化主题 + 原因 + 关联事件，写入 `topic_suggestions`（见 §7.7）。
 
-### 6.3 Worker 实现（MVP）
+### 6.3 Worker 实现
 
 ```python
-# pipeline/worker.py 伪代码
-import asyncio
-
-queue: asyncio.Queue = asyncio.Queue()
-
-async def enqueue(entry_id: str):
-    await queue.put(entry_id)
-
-async def worker_loop():
-    while True:
-        entry_id = await queue.get()
-        try:
-            await process_entry(entry_id)
-        except Exception as e:
-            log.error(f"pipeline failed for {entry_id}: {e}")
-        finally:
-            queue.task_done()
+# pipeline/worker.py 结构（简化）
+class PipelineWorker:
+    async def enqueue(self, task_id: str, entry_id: str):
+        """写入 pipeline_jobs(status='queued')，并唤醒进程内事件。"""
+    async def _run(self, job):
+        """领取任务（BEGIN IMMEDIATE 置 running）→ 处理 entry → 置 done；
+        失败则 attempts+1、按 5·2^(n-1) 秒退避（上限 300 秒），5 次后 failed。"""
 ```
 
-- 启动时在 FastAPI `lifespan` 中创建 2–4 个 worker 协程。
-- 失败任务写入 `pipeline_failures` 表，支持手动重试端点。
-- 未来如需持久化队列，替换为 arq + Redis，接口不变。
+- 任务持久化在 `pipeline_jobs`：启动时把残留的 `running` 重置为 `queued` 重新执行；后台轮询器每 5 秒领取到期的 `queued` 任务；单进程内同时只跑一个任务，写操作走同一条写连接（`BEGIN IMMEDIATE`）串行执行。
+- 一个 entry 的事件、来源、实体、章节在**同一事务**内写入，不会留下半个事件；失败原因写入 `pipeline_failures`，并支持 `POST /api/v1/tasks/{id}/retry` 手动重试。
+- 所有派生步骤（合并、向量化、关联提议、话题建议）幂等，失败可随任务重试；事件/实体写入完成后才执行，且向量化失败会影响任务状态以便重算。
+- 当前不需要 Redis/arq；若未来改用外部队列，`pipeline_jobs` 与接口可保持不变。
 
 ### 6.4 AI 提供商抽象层
 
-```python
-# ai/provider.py 伪代码
-class AIProvider(Protocol):
-    async def complete(self, messages: list[dict], **kwargs) -> str: ...
-    async def embed(self, text: str) -> list[float]: ...
-
-def get_provider(config) -> AIProvider:
-    if config.fake_ai:
-        return FakeProvider(config)      # 开发期固定脚本
-    if config.ai_provider == "ollama":
-        return OllamaProvider(config)
-    return OpenAICompatProvider(config)
-```
-
-- 所有管道代码只依赖 `AIProvider` 接口，不直接依赖具体厂商 SDK。
-- 配置项：`AI_PROVIDER`、`AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`、`EMBED_BASE_URL`、`EMBED_MODEL`、`EMBED_DIM`、`FAKE_AI`。
+- 运行时由 `ai/bundle.py` 的 `build_bundle(cfg, store, settings)` 构造 `ProviderBundle(chain, embedder, settings)`：
+  - `chain`：主对话提供商 + 若干备用对话提供商（按设置页「角色绑定」顺序），`complete()` 遇到异常自动尝试下一个；
+  - `embedder`：嵌入提供商（返回向量与维度）。
+- 提供商实现（`ai/`）：
+  - `openai_compat.py` —— OpenAI 兼容 `/chat/completions` 与 `/embeddings`，支持 `temperature`、`max_tokens`、`top_p`、`timeout`、`extra_body`；
+  - `anthropic.py` —— Anthropic 原生 messages API；`gemini.py` —— Gemini 原生 generateContent / embedContent；
+  - `ollama.py` —— Ollama 原生 `/api/chat`（参数映射到 options）与 `/api/embed`；
+  - `fakes/fake_provider.py` —— 开发/测试用固定脚本（抽取、合并、追问、关联、话题、聊天开场/接话/续问、章节故事、主题归纳等步骤）。
+- 所有管道/路由只依赖 bundle 的统一调用接口，不直接依赖具体厂商 SDK。
+- 设置（`app_settings`）：`providers` 列表（id/kind/type/name/base_url/model/enabled/params/note）、`roles`（`chat_primary`、`chat_fallbacks` 多条、`embedding`）、`proactive`、`ui`、`trash`。每条提供商的密钥单独存 `.env` 的 `TREERING_KEY_<ID>`（接口只回显末四位）。
+- 旧环境变量（`AI_PROVIDER`、`AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`、`EMBED_BASE_URL`、`EMBED_MODEL`、`EMBED_DIM`、`FAKE_AI`）仍被 `app/config.py` 读取用于首次迁移/兼容（默认 `FAKE_AI` 在开发配置下可用）；新部署请以设置页与 `.env` 的 `TREERING_KEY_*` 为准。
 
 ### 6.5 Embedding 服务（Qwen3-Embedding-8B GGUF Q4_K_M）
 
-**部署位置**：独立 Linux 服务器，独享 RTX 3060 Ti 8GB 显存。
+**当前状态**：开发期在本机 Ollama 使用 `qwen3-embedding:0.6b`（1024 维）跑通全链路；**上线前待部署** 8B 目标模型（独立 Linux 服务器，独享 RTX 3060 Ti 8GB 显存）。
 
 **为什么是这个模型**
 - 中文检索性能第一梯队：C-MTEB 综合约 73.83，MTEB 约 75.22，显著领先 bge-m3。
@@ -789,8 +843,9 @@ def get_provider(config) -> AIProvider:
 - 向量表维度由配置生成；切换模型时必须删除并重建 `vec_entries` / `vec_events`，运行 `scripts/reembed_all.py` 全量重算（P7）。
 - 4096 维 float32 每向量约 16KB，个人规模存储成本可接受；暂不做截断或半精度优化。
 
-**验收**
-- 部署后从已有记录中抽取 20–30 对“查询—期望事件”做小规模检索测试，确认在“找某个人相关的事”“搜索情绪强烈时期”等场景下召回优于 bge-m3，再正式固定选型。
+**验收（待做）**
+- 部署 8B 后从已有记录中抽取 20–30 对“查询—期望事件”做小规模检索测试，确认在“找某个人相关的事”“搜索情绪强烈时期”等场景下召回优于 bge-m3，再正式固定选型；切换模型/维度后启动或保存设置会重建向量表，再运行 `scripts/reembed_all.py` 重算。
+- 当前检索结果缺少“上下文回放”字段，属于阶段一遗留待完善项；`scripts/reembed_all.py --status` 可查看向量缓存状态。
 
 ---
 
@@ -854,7 +909,7 @@ def get_provider(config) -> AIProvider:
 - 打磨稿存 `story_views.narrative`（缓存），事实仍来自 `events`。
 
 ### 7.6 跨故事关联（提议，不自动确认）
-- 定期或在用户点「看看关联」时，AI 对比近期故事的事件与实体，提议 `timeline_links`：
+- 每次抽取新事件后，Worker 的 `_propose_links` 把新事件与近期事件交给 AI 对比，提议 `timeline_links`：
   - `caused`（因果）、`precedes`（先后）、`part_of`（从属）、`contrast`（对照）、`related`（主题相关）；
   - 每条带 `evidence`（引用原话）与 `confidence`，状态为 `proposed`。
 - 用户在前端确认后才变 `confirmed`；`rejected` 的提议保留，避免重复提议。
@@ -876,22 +931,24 @@ def get_provider(config) -> AIProvider:
 
 ### 8.1 通用要求
 - 所有端只依赖第 5 节 REST API，不假设后端有端专属逻辑（P1）。
-- 认证：Bearer token，存于端侧安全存储。
-- 离线缓存：本地保存最近 N 条 entries/events，写入先落本地再异步同步。
-- 冲突：以服务端 `updated_at` 为准（LWW）。
+- 认证：Bearer token；网页端保存在浏览器 localStorage（`treering.token`），由首次使用引导弹窗或「设置 → 访问令牌」填写，换浏览器需重新填写，不随备份导出。
+- 离线：当前网页 PWA 只缓存页面壳与静态资源（断网可打开页面、给出提示），**不缓存记忆数据**，记录/聊天/搜索需联网；本地缓存再同步的完整离线写入尚未实现。
+- 冲突：以服务端 `updated_at` 为准（LWW，预留给未来多端离线写入）。
 
 ### 8.2 网页版（PWA）
 
-**MVP 页面**
-1. **对话页**：AI 提问 + 用户输入 + 历史消息。核心交互页。
-2. **时间线页**：倒序列表，点开单条看详情与来源原文。
-3. **检索页**：语义/关键词搜索，结果带上下文回放。
-4. **设置页**：AI 提供商配置状态、主动提问触发策略。
+**已实现页面（原生 HTML + CSS + JS，零构建，无前端框架依赖）**
+1. **聊天页 `/`**（`chat.html`/`chat.js`）：朋友式聊天记录；空状态欢迎语与 3 条示例；按天分隔；发送中三点动画、失败重试、气泡复制、回到底部；无令牌时提示到设置页。
+2. **时间线页 `/timeline`**（`index.html`/`app.js`）：纪念册式浏览——顶部概览（共 N 件、年份范围、最近更新）、故事目录（章节卡片，可筛选时期/主题/全部）、按年份分组且标题吸顶、年份跳转、章节/实体筛选、搜索面板（语义检索 + 关键词兜底，结果高亮）、右侧详情抽屉（来源原话、实体、修正历史、编辑/删除/追问）、写一件新事弹窗、关联确认轻提示（「这两件事可能相关」）、骨架屏、任意页面顶栏的搜索按钮；≤640px 抽屉全屏。
+3. **设置页 `/settings`**（`settings.html`/`settings.js`）：六个小页（访问令牌 / 模型 / 角色绑定 / 主动提问 / 界面与外观 / 数据备份）；提供商的增删改、供应商类型预设与默认 Base URL、读取模型列表、角色绑定与多级回退、测试连通；目标语言/时区/删除确认；导入导出（加密/不加密）；右下角悬浮保存条；设置项搜索弹窗（`data-open-search="settings"`，切换分区并定位高亮）。
+4. **话题页 `/topics`**（`topics.html`/`topics.js`）：话题聚合列表与详情（事件列表、点击查看摘要并跳转时间线）、AI/规则候选建议（加入/忽略）。
+5. **回收站页 `/trash`**（`trash.html`/`trash.js`）：保留天数设置、待清理的事件与原始记录、恢复/彻底删除、已过期清理。
+6. **章节故事页 `/chapter?id=...`**（`chapter.html`/`chapter.js`）：章节故事叙事、涉及事件、重新生成。
 
-**技术建议**
-- React 或 Svelte + Vite，PWA manifest + service worker。
-- 状态管理从简，MVP 用 fetch + 本地缓存即可。
-- 不做实时 WebSocket，轮询或手动刷新足够（个人规模）。
+**共同层与 PWA**
+- `common.js`：统一访问令牌读写与首次使用引导弹窗（`treering.tokenSetupDone`）、`TR.api`（Bearer + 401 触发令牌弹窗）、Toast、SVG 图标、主题（自动/浅色/深色，`treering.theme` + `<html data-theme>`）、共享顶栏（聊天 / 时间线 / 话题 / 设置 / 回收站 / 搜索 / 外观）；各页无复制的旧顶栏/令牌弹窗。
+- PWA：`manifest.webmanifest` + `sw.js`（预缓存六个页面与静态壳，网络优先、失败回退缓存；`/api/`、`/health*` 不缓存）+ 绿底年轮图标 192/512；Service Worker 只在 localhost 或 HTTPS 生效。
+- 不做实时 WebSocket；轮询或手动刷新即可（个人规模）。
 
 ### 8.3 鸿蒙版（ArkTS）
 
@@ -918,29 +975,23 @@ def get_provider(config) -> AIProvider:
 - 实现成本低：一个 Python 插件调 REST API，无需处理 UI。
 - 它同时是后端 API 契约的第一个真实消费者，能尽早暴露 API 设计问题。
 
-**职责**
-- 接收用户在聊天平台的消息 → 调 `POST /entries` 存入。
-- 支持查询指令（如“我上次提到 X 是什么时候”）→ 调 `/search/semantic`。
-- 支持触发 AI 提问 → 调 `/chat/start`，把问题发到聊天平台。
-- 支持开启会话 → 调 `POST /chat/start`，后续消息走 `/chat/message`。
-
-**主动提问（最小闭环）**
-- 每 10 分钟检查一次：距上次提问超过 `proactive_min_gap_hours`、当天未超过 `proactive_max_per_day`、不在 `proactive_quiet_start`–`proactive_quiet_end` 免打扰时段、且不在拒绝退避期（`proactive_backoff_hours`）才开口。
-- 只对 `proactive_session`（一个 `unified_msg_origin`）生效，不向任意会话推送；未配置则永不主动提问。
-- 问题来源：`GET /timeline` 里时间只到年/月或没有时间的近期事件（「想起你提过『X』，后来还记得是哪个月吗？」），没有则问「最近过得怎么样」。
-- 写回时间线时带 `idempotency_key=proactive:<umo>:<日期>:<序号>`，重试不会重复记录。
-- 用户回复「算了 / 不想聊」等拒绝词后进入退避期，不追问。
+**已实现（v0.3.0）**
+- 命令：`/记 <内容>` 记录一条经历并返回抽取结果；`/查 <关键词>` 语义检索时间线；`/最近` 最近 10 条事件；`/桥接` 查看与「我会永远陪着你」的连接状态；普通消息默认静默记录（群聊默认关闭，`/记` 始终可用）。
+- 「我会永远陪着你」（`astrbot_plugin_private_companion`）外部记忆 provider：通过 `extension_api` 注册 `companion.external-memory.v1`——它回复用户前按用户的话读取时间线相关经历与追问线索；**主动联系、写日记、写梦境时也会读取 TreeRing 的经历**；它产生的日记/梦境/主动消息以 `astrbot` 来源写回 TreeRing。对方插件重载后自动重连；可在配置里关闭 `enable_memory_bridge`。
+- LLM 工具：`treering_search_timeline`、`treering_remember`（`enable_tools` 开启时提供给其他插件）。
+- 主动提问（0.3.0，默认关闭）：打开 `proactive_enabled` 并把 `proactive_session` 设为授权会话的 `unified_msg_origin` 才会开口。每 10 分钟检查一次闸门——距上次提问 ≥ `proactive_min_gap_hours`（默认 6）、当天不超过 `proactive_max_per_day`（默认 2、范围 1–5）、不在 `proactive_quiet_start`–`proactive_quiet_end` 免打扰时段（默认 22:00–08:00）、不在拒绝退避期（`proactive_backoff_hours`，默认 48）；状态持久化在插件 `proactive_state.json`。
+- **问题来源统一**：优先调用 `POST /api/v1/chat/proactive`（与网页打开共享 `select_next` 方向选择 + 朋友式提示词），成功则用其 `{greeting, question, focus}` 组合推送并传 `record=true` 写入 `chat_messages`；接口失败/无问题时回退为读取 `GET /timeline` 近期时间只到年/月或没有时间的事件提问（「想起你提过『X』，后来还记得是哪个月吗？」），没有可问则问「最近过得怎么样」。
+- 用户回复拒绝词（算了/不想聊等）后进入退避期；主动问题带 `idempotency_key=proactive:<umo>:<日期>:<序号>` 写回时间线，重试不重复记录。
 
 **实现要点**
-- Python 插件（Star），使用 AstrBot 的 `HTTPClient` 调用后端。
-- 独立进程运行，不阻塞主进程。
-- 认证 token 存于插件配置（环境变量），不入插件代码。
-- `source_channel` 标记为 `astrbot`。
-- 用 DeepSeek Harness 开发，Harness 的插件化心智模型与本任务同构。
+- AstrBot v4 插件（Star），通过 AstrBot `HTTPClient` 调后端 REST API；独立于主进程；`source_channel='astrbot'`；token 存于插件配置（secret），不入代码。
+- 插件不调用 AstrBot `stop_event()`，自动记录不会打断 AI 回复；命令会消费消息。
+- 安装/更新：`uv run python scripts/pack_astrbot_plugin.py` 生成 `dist/astrbot_plugin_treering.zip`，在 AstrBot WebUI「插件」页上传，配置 `base_url`、`token`。
 
 **验收**
 - 通过聊天窗口发一句话，能在时间线中查到对应事件。
-- 能通过聊天指令触发一次 AI 提问并完成一轮对话。
+- 能通过聊天查询「我上次提到 X 是什么时候」并得到检索结果。
+- 打开主动提问后，在限频/免打扰/退避约束下收到来自 TreeRing 的提问；回复进入时间线且不重复记录。
 
 ---
 
@@ -948,24 +999,27 @@ def get_provider(config) -> AIProvider:
 
 ### 9.1 认证
 - 单用户长期 token：`AUTH_TOKEN` 环境变量。
-- 所有 `/api/v1/*` 端点（除 `/health`）校验 `Authorization: Bearer <token>`。
+- 所有 `/api/v1/*` 端点校验 `Authorization: Bearer <token>`（`/health`、`/healthz` 免认证）。
 - Token 生成：`openssl rand -hex 32`。
+- 浏览器端：`localStorage` 的 `treering.token`；首次使用自动弹出引导弹窗（`treering.tokenSetupDone` 标记已完成，之后不再弹）；之后在「设置 → 访问令牌」查看/修改；令牌不随备份导出。
 - 未来多用户/多设备可升级为每设备独立 token + 撤销机制。
 
 ### 9.2 传输安全
-- 生产环境必须 HTTPS，Caddy 自动签发证书。
-- 不允许明文 HTTP 暴露公网。
+- 生产环境必须 HTTPS；当前仓库尚未提供可用的 Caddy/Docker 反代配置（待部署阶段补齐），默认只监听 `127.0.0.1:8000`。
+- 不允许明文 HTTP 暴露公网。AstrBot 与后端同机时通过 `127.0.0.1` 访问，或由用户自行通过 SSH 反向隧道/Tailscale 等加密通道暴露。
 
 ### 9.3 密钥管理
-- `.env` 或 `secrets.env` 存密钥，权限 `600`。
+- `.env` 存密钥（`AUTH_TOKEN`、`TREERING_KEY_<ID>`、`AI_API_KEY`），服务器上建议权限 `600`；设置页填写/修改的提供商密钥写回 `.env`，数据库只保存非敏感配置与末四位提示。
 - `.gitignore` 覆盖所有密钥文件。
-- pre-commit 加 `detect-secrets`。
+- pre-commit 计划接入 `detect-secrets`（尚未配置）。
 - 代码中不出现任何硬编码密钥。
+- 用户数据导出：仅数据导出永不含密钥；完整备份只有**加密导出**才含 `settings.secrets`（明文完整备份不含 API Key）；导入加密备份有密码错误限流（同 IP 连续 5 次错后锁 15 分钟，返回 429 + `Retry-After`）。
 
 ### 9.4 数据安全
-- SQLite 文件权限收紧到运行用户。
+- SQLite 文件权限收紧到运行用户；自动备份位于 `data/backups/`。
 - 数据出网透明：`/meta` 端点返回当前 AI 提供商与是否出网。
 - 日志中不打印用户原文内容。
+- 回收站：删除为软删除，保留天数可配（默认 30 天，0 表示不自动清理），后台每小时清理过期内容。
 
 ---
 
@@ -973,31 +1027,13 @@ def get_provider(config) -> AIProvider:
 
 ### 10.1 Docker Compose
 
-```yaml
-services:
-  api:
-    build: .
-    restart: unless-stopped
-    env_file: .env
-    volumes:
-      - ./data:/app/data
-    ports:
-      - "127.0.0.1:8000:8000"
+**当前可用部署（单机，无容器）**
+- `deploy/install.sh`：在 Linux 服务器上一键装 `uv`、拉取代码（默认 `~/treering`）、`uv sync`、生成 `.env` 与随机 `AUTH_TOKEN`、写 systemd 服务（当前用户）、`uvicorn app.main:app --host 127.0.0.1 --port 8000`、健康检查（`GET /health`）、打印 token 与 Ollama/设置页提示。
+- 手动等价步骤、systemd 模板 `deploy/treering.service`、Ollama 安装与 AstrBot 插件配置见 `deploy/README.md`。
+- Embedding 服务通过设置页「角色绑定 → 嵌入模型」接入（如本机 Ollama `http://127.0.0.1:11434` + `qwen3-embedding:0.6b`）。
 
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile
-      - caddy_data:/data
-    ports:
-      - "80:80"
-      - "443:443"
-```
-
-- SQLite 文件挂载到宿主机 `./data`，容器重建不丢数据。
-- Caddy 反代 `api:8000`，自动 HTTPS。
-- Embedding 服务独立部署，通过 `EMBED_BASE_URL` 接入。
+**待完善**
+- 仓库尚无 `Dockerfile` / `docker-compose.yml` / `Caddyfile`（按 D030 延后，尚未落地）；公网 HTTPS 请先自行加反向代理或继续仅本机/隧道访问。
 
 ### 10.2 数据库初始化
 - 启动时执行 schema 迁移（手写版本表 + 顺序 SQL 文件）。
@@ -1013,7 +1049,7 @@ services:
 - 导出 / 导入接口：`GET /api/v1/data/export?scope=data|full`、`POST /api/v1/data/export`（`{"scope","password"}`）、`POST /api/v1/data/import?scope=data|full`（均需 Bearer token，默认 `data`）。
 
 ### 10.4 日志与监控
-- 结构化日志（JSON），记录 API 请求、管道步骤、AI 调用耗时与错误。
+- 当前使用标准库 logging 记录启动/管道步骤与错误（JSON 结构化日志待完善，见路线图）。
 - 日志中不打印用户原文内容（隐私）。
 - MVP 不做 Prometheus，`/health` 足够。
 
@@ -1045,12 +1081,16 @@ services:
 - [x] 抽取管道步骤 1–3（时间解析、事件抽取、实体链接）
 - [x] Embedding 服务接入（开发期 Ollama qwen3-embedding:0.6b / 1024 维，8B 上线前再部署）
 - [x] 管道步骤 5（向量化）+ `scripts/reembed_all.py`
-- [x] `POST /search/semantic`（结果带上下文回放；上下文回放字段待补）
-- [x] AstrBot 插件 MVP：随手记录 + 关键词/语义查询（v0.2.0 已装到服务器；含「我会永远陪着你」记忆桥）
-- [x] 冒烟测试 + 基础 pytest（75 条）；录制样本回归待做
+- [x] `POST /search/semantic` 语义检索 + `POST /search/keyword` 关键词兜底（**结果暂不带上下文回放，待补**）
+- [x] AstrBot 插件 MVP：随手记录 + 关键词/语义查询（现为 v0.3.0：含「我会永远陪着你」外部记忆桥、LLM 工具、主动提问最小闭环）
+- [x] 冒烟测试 + 基础 pytest（现为 146 条、26 个测试文件）；录制样本回归待做
 - [x] 回收站（软删除 + 自定义保留期 + 过期自动清理）
+- [x] 设置页 v2：多提供商（OpenAI 兼容 / Anthropic / Gemini / Ollama / Fake）、角色绑定与多级回退、读取模型列表、Key 写 `.env` 即时生效（开发期 Fake 仍可用于测试）
+- [x] 用户数据导出/导入：仅数据 + 完整备份（设置 + 数据），可选 AES-256-GCM 加密，未加密导出永不含 API Key，导入密码错误限流与自动备份
+- [x] 数据一致性 P0：单写者 + 只读连接、`pipeline_jobs` 任务持久化/重启恢复/退避重试、幂等提交、事件派生数据联动重算、用户时区、向量模型与维度元信息
+- [x] 界面整体打磨与统一：`common.js` 共享层、六个页面统一顶栏/hero/卡片/移动端适配、设置页拆为六个小页并支持设置项搜索、各页右上角搜索按钮、访问令牌迁入设置与首次使用引导弹窗
 
-**验收标准**：通过 AstrBot 在聊天窗口发一句话，时间线出现事件；能通过聊天查询“我上次提到 X 是什么时候”并得到带上下文的结果。
+**验收标准**：通过 AstrBot 在聊天窗口发一句话，时间线出现事件；能通过聊天查询“我上次提到 X 是什么时候”并得到检索结果（“带上下文回放”仍待完善）。
 
 ### 阶段二：主动提问与记忆增强
 
@@ -1070,7 +1110,7 @@ services:
 - [x] 网页版：对话页 + 时间线页 + 检索 + 设置页
 - [x] `/settings` 端点与主动提问触发策略
 
-**验收标准**：打开软件或通过 AstrBot 收到基于旧记录的具体提问；语义搜索返回带上下文的结果；触发策略可配置。
+**验收标准**：打开软件或通过 AstrBot 收到基于旧记录的具体提问；语义搜索可用（上下文回放待完善）；触发策略（设置页主动提问/时区/回收站等）可配置。
 
 ### 阶段三：多端与完善
 
@@ -1085,6 +1125,18 @@ services:
 - 移动端原生体验优化
 - 插件生态
 
+### 已知待完善（截至 2027-01-02）
+
+1. **语义检索的「上下文回放」**：`POST /search/semantic` 目前返回扁平结果列表（`kind/id/title/.../distance`），不带前后相邻事件；单事件的相邻查询已有 `GET /events/{id}/context`。
+2. **录制样本回归**：`fakes/fixtures/` 与基于录制样本的管道回归测试尚未建立；当前测试全部使用 `FakeProvider` 固定脚本 + 临时 SQLite。
+3. **Embedding 上线模型**：开发期使用 `qwen3-embedding:0.6b`（1024 维），上线前需部署 `Qwen3-Embedding-8B`（4096 维）并做 20–30 对检索验收；切换后需重建向量缓存并 `reembed_all.py`。
+4. **实际部署**：云服务器上的 TreeRing 后端尚未安装（`deploy/install.sh` 与 systemd 模板已就绪）；HTTPS 反向代理、`Dockerfile` / `docker-compose.yml` / `Caddyfile` 尚未落地；AstrBot 插件 0.3.0 需重新打包上传并启用主动提问配置（默认关闭）。
+5. **鸿蒙版**：ArkTS / Web 组件嵌入与原生重写评估未开始。
+6. **开源公开材料**：贡献指南、隐私说明、维护者模式声明（README 已有立场说明）、pre-commit 与 `detect-secrets` 尚未补齐；无 CI 流水线。
+7. **日志与监控**：JSON 结构化日志与运行监控待完善；`/health`、`/meta` 已可用。
+8. **测试与界面细节**：146 条测试（`pytest -q`）全部通过；部分浏览器交互与 PWA 安装仍依赖手工验证。
+9. **远期**：多用户、图谱/统计可视化、插件生态、离线写入与同步（当前 PWA 只缓存页面壳）。
+
 ---
 
 ## 12. 项目规范与约定
@@ -1098,16 +1150,16 @@ services:
 - 单元测试：时间解析、实体消歧、话题打分（不依赖真实 LLM，用 mock）。
 - 集成测试：API 端点 + 内存 SQLite。
 - **CI 中不跑需要真实 LLM key 的测试**。
-- AI 管道用 `fakes/fixtures/` 中的录制样本做回归测试。
+- AI 管道计划用 `fakes/fixtures/` 中的录制样本做回归测试（**尚未建立**；当前依赖 `FakeProvider` 固定脚本与临时数据库测试）。
 - 向量管道测试：验证同一文本重复 embedding 的幂等性、全量重算脚本可跑通。
 
 ### 12.3 文档约定
-- `docs/DECISIONS.md`：每定一件事追加一行（日期、决策、理由）。这是给 AI 助手的“项目记忆”。
-- `docs/PROJECT.md`：本文档，架构变更时同步更新。
+- `DECISIONS.md`（仓库根目录）：每定一件事追加一行（日期、决策、理由）。这是给 AI 助手的“项目记忆”。
+- `PROJECT.md`（本文档，仓库根目录）：架构变更时同步更新。
 - `README.md`：面向使用者，含隐私声明、维护者模式声明、部署方式。
 
 ### 12.4 AI 助手协作约定（全程使用 DeepSeek Harness）
-- 每次开新对话，先让 Harness 读 `docs/PROJECT.md` + `docs/DECISIONS.md`。
+- 每次开新对话，先让 Harness 读仓库根目录的 `PROJECT.md` + `DECISIONS.md`。
 - AI 生成的依赖必须锁定版本并人工过目。
 - AI 生成的代码涉及密钥/配置时，检查是否引用了环境变量而非硬编码。
 - 管道相关代码修改后，跑录制样本回归测试。
@@ -1123,12 +1175,12 @@ services:
 
 ## 13. 附录：待决事项
 
-1. **话题图谱初始内容**：参考 memoir 的分类（童年、成长、事业、家庭、转折、感悟），需人工整理一份初始话题树。
-2. **事件合并策略**：AI 抽取可能产生重复事件，合并算法（相似度阈值 + 用户确认）待细化。
+1. ~~**话题图谱初始内容**：参考 memoir 的分类整理初始话题树。~~ 已转为数据驱动（D090：不用固定模板库，候选来自未完成线索 / AI 归纳主题 / 空白年份 / 实体 / 章节主题 / 关键词 / 冷启动），是否保留人工初始树以后再说。
+2. **事件合并策略**：AI 抽取可能产生重复事件；当前已实现追问回答自动合并（`pipeline/merge.py`）与 `status='merged'` 折叠，是否还要基于相似度的独立合并/用户确认待细化。
 3. **多设备 token 管理**：MVP 单 token，后续是否按设备签发。
 4. **主动提问的情感分析**：是否需要独立的情感浓度评估步骤，或复用 LLM 输出。
 5. **云端 AI 与本地 AI 的混合边界**：当前 embedding 本地、抽取可配置；是否进一步明确“哪些步骤绝不出网”的产品承诺，待讨论。
 
 ---
 
-*文档版本：v0.2 | 最后更新：2026-12-03 | 变更时同步更新 `docs/DECISIONS.md`*
+*文档版本：v0.3 | 最后更新：2027-01-02 | 变更时同步更新仓库根目录的 `DECISIONS.md`*

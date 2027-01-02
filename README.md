@@ -2,7 +2,7 @@
 
 > 一个自托管、AI 驱动的人生经历记录系统。通过对话采集回忆，AI 主动提问、异步抽取结构化事件、维护跨会话记忆，最终形成可浏览、可检索、可修正的个人时间线。
 
-**当前状态：阶段一进行中。** 阶段零（假 AI 全链路）已完成；现在可以在网页设置页里配置真实模型：对话走 DeepSeek API（`deepseek-chat`，可配回退模型），embedding 走本机 Ollama（`qwen3-embedding:0.6b`，1024 维）。API Key 由用户在界面填写后写入服务器本地 `.env`，不入数据库。首页是**聊天式界面**：像和朋友说话一样记录，AI 会接住话题并主动追问。抽取已覆盖**时间解析、事件、实体**，提交后自动向量化，网页与 API 均支持**语义检索 + 关键词兜底**。架构文档见 [PROJECT.md](PROJECT.md)。
+**当前状态（2027-01-02）：阶段零、阶段一、阶段二主体与阶段三的 PWA 已完成（146 条测试通过）。** 网页端可聊天式记录（AI 朋友式接话与追问、超过 6 小时重开主动开场）、按纪念册浏览时间线与章节故事、语义/关键词检索、话题聚合、回收站、关联确认；设置页支持多提供商组合（OpenAI 兼容 / Anthropic / Gemini / Ollama / Fake、主对话 + 多级回退 + embedding），API Key 由界面填写后写入服务器本地 `.env`（`TREERING_KEY_<ID>`），不入数据库；支持用户数据「仅数据」或「设置 + 数据完整备份」导出/导入（可选密码加密，未加密导出不含 API Key）。AstrBot 插件 v0.3.0 含外部记忆桥与主动提问最小闭环。**尚未完成**：检索结果上下文回放、录制样本回归、8B embedding 上线部署、云服务器实际部署与 HTTPS 反代/容器文件、鸿蒙版与开源公开材料等（详见文末「已知限制与待完善」与 [PROJECT.md](PROJECT.md) §11）。架构文档见 [PROJECT.md](PROJECT.md)。
 
 ---
 
@@ -34,12 +34,12 @@ TreeRing 的出发点是三件事：
 
 | 层面 | 选型 |
 |---|---|
-| 后端 | Python 3.12 · FastAPI · 进程内 asyncio 队列 |
+| 后端 | Python 3.12 · FastAPI · SQLite 持久化任务队列（`pipeline_jobs`）+ 进程内 Worker、写连接串行 / 读连接只读 |
 | 存储 | SQLite（WAL）+ sqlite-vec |
-| AI | 可替换的 provider 组合：主对话 + 多级回退对话 + embedding，全部在设置页增删改并即时切换 |
+| AI | 可替换的 provider 组合：OpenAI 兼容（DeepSeek 等）/ Anthropic / Gemini / Ollama / Fake；主对话 + 多级回退对话 + embedding 全部在设置页增删改并即时切换 |
 | Embedding | 开发期 Ollama `qwen3-embedding:0.6b`（1024 维）；目标 Qwen3-Embedding-8B（4096 维，独立部署） |
-| 客户端 | Web PWA（React/Svelte）· 鸿蒙（先 Web 嵌入）· AstrBot 插件 |
-| 部署 | Docker Compose + Caddy（仓库提供容器文件，开发期不依赖 Docker） |
+| 客户端 | Web PWA（原生 HTML/CSS/JS 零构建 + `common.js` 共享层）· 鸿蒙（未开始）· AstrBot 插件 v0.3.0 |
+| 部署 | Linux 单机：`deploy/install.sh` + systemd + uvicorn（默认 `127.0.0.1:8000`）；Docker Compose / HTTPS 反代尚未落地 |
 
 ## 目录结构
 
@@ -50,12 +50,14 @@ TreeRing/
 ├── .env.example        # 环境变量模板（复制为 .env）
 ├── LICENSE             # AGPL-3.0
 ├── app/                # FastAPI 入口、路由、Pydantic 模型、静态网页壳
-├── pipeline/           # 异步 Worker、抽取、时间解析
-├── models/             # 数据库 schema、迁移、sqlite-vec 表
-├── ai/                 # 提供商抽象层与各实现
-├── fakes/              # 假 AI：固定脚本 + 录制样本
-├── scripts/            # reembed_all、smoke_vec 等运维脚本
-├── tests/              # 单元 / 集成 / 录制样本回归
+├── pipeline/           # 异步 Worker、抽取、追问合并、关联提议
+├── models/             # 数据库连接、迁移（001–009）、sqlite-vec 表
+├── ai/                 # 提供商抽象层（OpenAI 兼容 / Anthropic / Gemini / Ollama）与 bundle
+├── fakes/              # 假 AI 固定脚本（录制样本 fixtures 待建立）
+├── scripts/            # reembed_all、smoke_vec、pack_astrbot_plugin
+├── integrations/       # AstrBot 插件（astrbot_plugin_treering）
+├── deploy/             # install.sh、systemd 模板与部署说明
+├── tests/              # 26 个测试文件、146 条单元 / 集成测试
 └── data/               # SQLite 文件（gitignore）
 ```
 
@@ -93,7 +95,7 @@ uv run uvicorn app.main:app --port 8000 --reload
 - 聊天页细节：没有对话时显示引导和示例句子；消息按天分隔；发送中显示省略号动画；发送失败出现「重试」；气泡可一键复制；往上翻后右下角出现「回到底部」。
 - 接口：`POST /api/v1/chat/say`、`GET /api/v1/chat/messages`、`POST /api/v1/chat/open`、`POST /api/v1/chat/proactive`（外部端主动开场，带 `focus` 方向）。
 
-### 配置模型（阶段一）
+### 配置模型
 
 1. 安装并启动 [Ollama](https://ollama.com/)，拉取 embedding 模型：
    ```bash
@@ -108,6 +110,8 @@ uv run uvicorn app.main:app --port 8000 --reload
    - 在「角色绑定」里指定主对话、备用对话（可勾多条做多级回退）与嵌入模型；
    - 每条提供商的 Key 单独保存：点「编辑」填 Key 再保存，会写入服务器本地 `.env` 的 `TREERING_KEY_<ID>`，数据库里没有明文，设置页只回显末四位。
 3. 点右下角的「保存设置」即时生效，无需重启。维度变化会自动重建向量缓存（P7）。
+
+> 云服务器部署可先看 [deploy/README.md](deploy/README.md)：`bash deploy/install.sh` 会装好 uv、生成 `.env` 与 `AUTH_TOKEN`、写 systemd 并做健康检查（`GET /health`）。
 
 ### 数据备份与迁移
 
@@ -145,7 +149,7 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" 
 
 ### 检索
 
-时间线上方有搜索框。也可以直接调 API：
+时间线页右上角的搜索按钮（所有页面顶栏都有；在设置页该按钮用于搜索设置项）会打开搜索面板。也可以直接调 API：
 
 ```bash
 curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" \
@@ -153,17 +157,19 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" -H "Content-Type: application/json" 
   http://127.0.0.1:8000/api/v1/search/semantic
 ```
 
-- `POST /api/v1/search/semantic`：向量 KNN，`scope` 可选 `both`（默认）/`entries`/`events`，结果按 cosine 距离升序。
-- `POST /api/v1/search/keyword`：`LIKE` 兜底，向量缺失（模型没启动、还没重算）时也能用。
+- `POST /api/v1/search/semantic`：向量 KNN，`scope` 可选 `both`（默认）/`entries`/`events`，返回 `{query, items}`，按 cosine 距离（`distance`）升序；每条带 `kind`（`entry`/`event`）与对应字段。
+- `POST /api/v1/search/keyword`：`LIKE` 兜底（`{query, limit}`），向量缺失（模型没启动、还没重算）时也能用。
+- **已知限制**：结果暂不带前后相邻事件的「上下文回放」字段（单事件可用 `GET /api/v1/events/{id}/context`），属待完善项。
 - 切换 embedding 模型或维度后，跑 `uv run python scripts/reembed_all.py` 重算全部向量（P7）。
 
 常用命令：
 
 ```bash
-uv run pytest -q                         # 运行测试
-uv run ruff check .                      # 代码检查
+uv run pytest -q                         # 运行测试（当前 146 条）
+uv run ruff check app tests scripts integrations   # 代码检查
 uv run python scripts/smoke_vec.py       # 验证 sqlite-vec 可用（P7）
 uv run python scripts/reembed_all.py     # 全量重算向量（切换 embedding 后）
+uv run python scripts/reembed_all.py --status      # 只看向量缓存状态
 ```
 
 > Windows 提示：若 `uv` 报缓存目录无权限，设置 `UV_CACHE_DIR=C:/Users/<you>/Desktop/TreeRing/.uv-cache`；本机 TLS 若经过代理，设置 `UV_SYSTEM_CERTS=1`。更多坑见 [DECISIONS.md](DECISIONS.md) §六。
@@ -187,10 +193,11 @@ uv run python scripts/reembed_all.py     # 全量重算向量（切换 embedding
 
 这是一个人生经历记录系统，数据敏感度极高，因此：
 
-- **默认本地优先**：不配置云端 AI 时，数据不会发送到任何外部服务。
+- **默认本地优先**：不配置云端 AI 时（例如对话也选本机 Ollama），数据不会发送到任何外部服务；但当前默认设置里的主对话是 DeepSeek 云端模型，配置后聊天内容、抽取所用原文会发往所选提供商。
 - **数据出网透明**：`/api/v1/meta` 会返回当前 AI 提供商以及是否会把数据发出本机；README 与 UI 同样会标注。
-- **密钥不入库**：所有密钥只存在于环境变量或 `secrets.env`，`.gitignore` 覆盖全部密钥文件，pre-commit 计划接入 `detect-secrets`。
+- **密钥不入库**：密钥只存在于服务器 `.env`（`AUTH_TOKEN`、`TREERING_KEY_<ID>`、`AI_API_KEY`），设置页填写的 Key 会写回 `.env`；数据库只存非敏感设置与末四位提示。`.gitignore` 覆盖密钥文件；pre-commit 接入 `detect-secrets` 尚在计划中。导出备份时，只有**加密的完整备份**才包含 API Key。
 - **日志不含原文**：日志只记录请求元信息、管道步骤与耗时，不打印用户原文。
+- **删除可恢复**：默认软删除进回收站（默认保留 30 天，可调），到期每小时清理或手动清理。
 
 ## 维护者模式
 
@@ -204,7 +211,7 @@ uv run python scripts/reembed_all.py     # 全量重算向量（切换 embedding
 
 ## 记录后追问
 
-时间线页提交记录后，后端会判断信息缺口，AI 结合你的原话自己决定先问哪个最关键的问题（缺口有 时间/地点/人物/原因/结果，不设固定顺序）；回答落库为新 entry 继续抽事件，问满 3 个、你明确拒绝或连续两次短答就停下。聊天页的追问由 `/chat/say` 直接生成，走的也是同一套缺口判断。
+时间线页「写一件新事」提交记录后会调用 `POST /api/v1/chat/start` 打开追问弹窗（聊天首页不弹，由 `/chat/say` 直接生成接话与至多一个问题）。后端判断信息缺口（时间/地点/人物/原因/结果，不设固定优先级），AI 结合原话自己决定先问哪个最关键的问题；回答落库为新 entry 继续抽事件，问满 3 个、你明确拒绝或连续两次短答就停下。**Worker 抽取完成后不再自动创建追问会话**，同一 entry 同时只允许一个 `status='open'` 的会话（重复调用 `/chat/start` 复用未关闭的会话）。
 
 ```bash
 # 拿到 entry_id 后开启追问（重复调用会复用未关闭的会话）
@@ -262,7 +269,7 @@ curl -H "Authorization: Bearer $AUTH_TOKEN" \
 ## AstrBot 插件
 
 `integrations/astrbot/astrbot_plugin_treering/` 是一个 AstrBot v4 插件：在 QQ / Telegram 等聊天里
-`/记` 一条、`/查` 一段记忆、`/最近` 看时间线；普通消息默认也会静默记录（不打断 AI 对话，群聊默认关闭）。
+`/记` 一条、`/查` 一段记忆、`/最近` 看时间线、`/桥接` 看外部记忆连接状态；普通消息默认也会静默记录（不打断 AI 对话，群聊默认关闭）。版本 0.3.0。
 
 打包与安装：
 
@@ -279,8 +286,22 @@ uv run python scripts/pack_astrbot_plugin.py   # 生成 dist/astrbot_plugin_tree
 配置里 `/桥接` 可以查看连接状态。除此之外，插件还开放 `treering_search_timeline` 与
 `treering_remember` 两个 LLM 工具，其他会用工具的插件也能检索/记录时间线。
 
+**主动提问（默认关闭）**：打开插件的 `proactive_enabled`，并把 `proactive_session` 填成授权会话的 `unified_msg_origin`（例如 `aiocqhttp:FriendMessage:123456789`）后才会在满足条件时开口：距上次提问 ≥ `proactive_min_gap_hours`（默认 6）、当天 ≤ `proactive_max_per_day`（默认 2，范围 1–5）、不在 `proactive_quiet_start`–`proactive_quiet_end` 免打扰时段（默认 22:00–08:00）、不在拒绝退避期（`proactive_backoff_hours`，默认 48 小时）。问题优先调用后端 `POST /api/v1/chat/proactive`（与网页打开共享同一套朋友式提示词与方向选择），接口不可用时回退读取时间线里时间不完整的事件；写回时间线时带幂等 key，避免重复记录。
+
 ## 关联与话题
 
 - 抽取出的跨事件关联先以 `proposed` 状态存在；时间线页顶部会出现「这两件事可能相关」的轻提示，可以「关联」或「忽略」，忽略过的不会再提。
 - `/topics` 是话题聚合页，只做聚合浏览，不会改写事件。候选建议来自：未完成的追问线索、AI 从最近事件归纳的主题、时间线里的空白年份、实体、章节主题与常见人生关键词（没有任何数据时给几条冷启动问题）；点「加入」即可建为话题并自动带上前几件事，点「忽略」后不再出现。
 - 话题状态会随挂载事件自动推进（还没聊过 / 聊到一半 / 聊得差不多），主动提问会优先挑最值得聊的方向。
+
+## 已知限制与待完善
+
+- **检索上下文回放**：语义检索结果暂不带前后相邻事件；单事件上下文可用 `GET /api/v1/events/{id}/context`。
+- **录制样本回归**：`fakes/fixtures/` 与基于录制样本的回归测试尚未建立；当前测试使用 FakeProvider 固定脚本 + 临时 SQLite（146 条）。
+- **Embedding**：开发期用本机 Ollama `qwen3-embedding:0.6b`（1024 维）；上线前需部署 `Qwen3-Embedding-8B`（4096 维）并做 20–30 对检索验收，切换后重建向量表并重算。
+- **部署**：云服务器上的 TreeRing 后端实际安装尚未完成；HTTPS 反向代理与 `Dockerfile` / `docker-compose.yml` / `Caddyfile` 尚未落地（`deploy/install.sh` 与 systemd 模板已提供）。AstrBot 插件 0.3.0 需重新打包上传，主动提问默认关闭。
+- **鸿蒙版**：ArkTS / Web 组件嵌入与原生重写评估未开始。
+- **开源公开材料**：贡献指南、隐私说明、维护者模式声明（本 README 已有立场说明）、pre-commit/detect-secrets 与 CI 尚未补齐。
+- **日志与监控**：JSON 结构化日志与监控待完善；`/health`、`/meta` 已可用。
+- **PWA 离线**：只缓存页面壳与静态资源，记录/聊天/搜索等数据操作必须联网；完整离线写入与同步未实现。
+- **其他**：多用户、图谱/统计可视化、插件生态等属远期不在当前范围（见 [PROJECT.md](PROJECT.md) §11）。
